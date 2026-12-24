@@ -14,6 +14,7 @@ tied to exact binary hashes and refuses to load anywhere else.
 | CarPlay directions on the cluster's navigation page | host-tested, not yet run in the car |
 | The same directions with CarPlay over the cable | host-tested and run inside the unit's own iAP2 driver under emulation, not yet run in the car |
 | Recent calls, dial, answer and hang up from the cluster | host-tested, not yet run in the car |
+| Two map apps open: the idle one no longer clears the directions of the guiding one; after a call the CarPlay sound source is kept 15 s so that the radio does not cut in | host-tested; not run in a car |
 | Lanes, exit numbers, phone battery, missed calls, favourites on the cluster; radio arrow keys follow the radio setting | host-tested; unknown which of these this cluster draws |
 | 2.4 GHz tuning (20 MHz, more transmit power, larger buffers, phone link statistics) | host-tested; its effect is not measured |
 | Permanent install without an SD card | host-tested, not yet run in the car |
@@ -57,6 +58,10 @@ receiver/test/check_perm.sh           # permanent install on a fake unit (needs 
 
 This changes software in a car. It can leave you with a head unit that needs recovery. Have a full backup and a way
 back first, and test only while parked. No warranty.
+
+## Testing without a car
+
+[devkapa/mhi2-emulator](https://github.com/devkapa/mhi2-emulator) runs the unit's own QNX, Java machine and HMI on a Mac, from your own firmware.
 
 ## Related work
 

@@ -38,11 +38,28 @@ public class AudioFocusTest {
         check(p.desire(true, 6, true, "media", true, t) == AudioFocusPolicy.RELEASE, "stage < 7: RELEASE");
         check(p.desire(true, 8, true, "media", false, t) == AudioFocusPolicy.RELEASE, "gate closed (wired/call): RELEASE");
         check(p.desire(true, 8, true, "media", true, t) == AudioFocusPolicy.REQUEST, "media PCM playing: REQUEST");
-        check(p.desire(true, 8, true, "telephony", true, t + 100) == AudioFocusPolicy.HOLD, "non-media main audio: HOLD only");
+        check(p.desire(true, 8, true, "alert", true, t + 100) == AudioFocusPolicy.HOLD, "non-media main audio: HOLD only");
         check(p.desire(true, 8, false, "-", true, t + 1500) == AudioFocusPolicy.HOLD, "audio=0 for 1.4 s: HOLD");
         check(p.desire(true, 8, false, "-", true, t + 2200) == AudioFocusPolicy.RELEASE, "audio=0 for > 2 s: RELEASE");
         AudioFocusPolicy p2 = new AudioFocusPolicy();
         check(p2.desire(true, 7, false, "-", true, t) == AudioFocusPolicy.RELEASE, "connected but never played: RELEASE");
+        // D-104: music before a call: the route is kept 15 s after it
+        AudioFocusPolicy pc = new AudioFocusPolicy();
+        pc.desire(true, 8, true, "media", true, t);
+        pc.desire(true, 8, false, "-", true, t + 1000);
+        check(pc.desire(true, 8, true, "telephony", true, t + 3000) == AudioFocusPolicy.HOLD, "call after music: HOLD");
+        pc.desire(true, 8, true, "telephony", true, t + 300000);
+        check(pc.desire(true, 8, false, "-", true, t + 310000) == AudioFocusPolicy.HOLD, "10 s after the call: still HOLD");
+        check(pc.desire(true, 8, true, "media", true, t + 311000) == AudioFocusPolicy.REQUEST, "the phone plays again: REQUEST");
+        check(pc.desire(true, 8, false, "-", true, t + 313500) == AudioFocusPolicy.RELEASE, "then a normal stop: RELEASE after 2 s");
+        pc.desire(true, 8, true, "telephony", true, t + 314000);
+        check(pc.desire(true, 8, false, "-", true, t + 330000) == AudioFocusPolicy.RELEASE, "the phone stays silent: RELEASE after 15 s");
+        pc.desire(true, 8, true, "telephony", true, t + 400000);
+        check(pc.desire(true, 8, false, "-", true, t + 403000) == AudioFocusPolicy.RELEASE, "call without music before it: RELEASE after 2 s");
+        pc = new AudioFocusPolicy();
+        pc.desire(true, 8, true, "media", true, t);
+        pc.desire(true, 8, true, "telephony", true, t + 100);
+        check(pc.desire(true, 8, false, "-", false, t + 1000) == AudioFocusPolicy.RELEASE, "cable phone or car call after the call: RELEASE at once");
 
         // ---- decide (CarPlay thread): happy path
         AudioFocusPolicy d = new AudioFocusPolicy();

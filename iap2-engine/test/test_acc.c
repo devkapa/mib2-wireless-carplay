@@ -875,7 +875,13 @@ static void run_extra(const char *name, int reject)
     CHECK(k);
     csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, 6); csm_u8(&w, 3, 23); csm_str(&w, 13, "12A"); SEND(0x5202);
     CHECK(C->rg.man[1].idx == 6 && strcmp(C->rg.man[1].exit, "12A") == 0 && C->rg.man[0].exit[0] == 0);
-    csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 2); SEND(0x5201);
+    k = C->rg_calls;                                           /* D-103: another, idle map app does not end this route */
+    csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 0); csm_str(&w, 19, "Maps"); SEND(0x5201);
+    csm_begin(&w, b, sizeof b, 0x5201); csm_str(&w, 3, ""); csm_str(&w, 19, "Maps"); SEND(0x5201);
+    CHECK(C->rg_calls == k && C->rg.state == 1 && C->rg.man[0].idx == 5 && strcmp(C->rg.app, "Waze") == 0);
+    csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 1); csm_str(&w, 19, "Waze"); SEND(0x5201);
+    CHECK(C->rg_calls == k + 1);
+    csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 2); csm_str(&w, 19, "Waze"); SEND(0x5201);
     CHECK(C->rg.state == 2 && C->rg.man[0].idx == -1 && C->rg.lanes[0].idx == -1 && C->rg.lane_show == -1 && C->rg.cur == -1);
     /* battery: kept back until the phone's first list, then every change */
     csm_begin(&w, b, sizeof b, 0xAE01); csm_u8(&w, 5, 0); csm_u16(&w, 6, 64); SEND(0xAE01);

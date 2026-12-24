@@ -565,10 +565,20 @@ static void rg_clear(iap2_acc *a)
     if (had && a->ops.route_guidance) a->ops.route_guidance(a->ops.user, &a->rg);
 }
 
+static int rg_guiding(int state) { return state == 1 || (state >= 3 && state <= 6); }
+
 static void on_rg_update(iap2_acc *a, const csm_msg *m)
 {
     csm_param c;
     iap2_rg *r = &a->rg;
+    /* D-103: with two map apps open, the idle one reports "no route" while the other one guides. That report is not about
+     * the route on the screen. An app that has said nothing for a minute no longer counts as guiding. */
+    if (r->app[0] && rg_guiding(r->state) && (uint32_t)(a->now - a->rg_last_ms) < 60000 && csm_find(m->params, m->plen, 19, &c) == 0) {
+        char other[sizeof r->app];
+        np_str(other, sizeof other, &c);
+        if (other[0] && strcmp(other, r->app) != 0 && !(csm_find(m->params, m->plen, 1, &c) == 0 && c.len && rg_guiding(c.val[0]))) return;
+    }
+    a->rg_last_ms = a->now;
     if (csm_find(m->params, m->plen, 19, &c) == 0) {
         char app[sizeof r->app];
         np_str(app, sizeof app, &c);

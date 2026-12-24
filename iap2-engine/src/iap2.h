@@ -320,6 +320,7 @@ typedef struct {
     uint32_t comm_logged;          /* D-090: 4158 parameter dumps written to the log so far */
     int loc_mask;                  /* D-079: phone's FFFA subscription, bit 0 GGA, bit 1 RMC (0 = none) */
     uint32_t loc_min_ms, loc_last_ms, loc_last_seq, loc_last_log;
+    uint32_t rg_last_ms;               /* D-103: when the guiding app last reported */
     int loc_have_seq;
     uint32_t loc_sent, loc_stale, loc_bad;
     /* D-079: the phone's UTC from 0x4E0B DeviceTimeUpdate (param 0, seconds since 1970 - LIVI steps its clock with it):

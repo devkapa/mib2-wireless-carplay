@@ -326,6 +326,7 @@ static void tick(void)
 {
     static unsigned epoch, wait, asked, at;
     static int shed, added = -1;
+    A.now += WN_TICK_MS;
     if (g_shed && !shed) {
         int fd = open(WN_OFF, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) close(fd);

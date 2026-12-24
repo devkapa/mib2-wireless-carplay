@@ -48,6 +48,12 @@ public final class AudioFocusPolicy {
 
     // ---- poll-thread half -------------------------------------------------------------------------------------
     private long lastAudioAt = -1L;
+    // D-104: music played right before a call: keep the route a while after it, so that the radio does not cut in
+    // before the phone starts the music again. (No play key is sent: ours is a toggle and could pause it.)
+    public static final long AFTER_CALL_MS = 15000L;
+    private long lastMediaAt = -1L;
+    private boolean call;            // the last audio was a call
+    private boolean musicBefore;     // and music was playing up to AFTER_CALL_MS before it
 
     /** media/default are the AirPlay main-audio types that map to the stock media channel 162 */
     public static boolean isMedia(String atype) {
@@ -64,17 +70,27 @@ public final class AudioFocusPolicy {
         }
         if (!enabled || stage < StatusV2.CONNECTED || !gateIdle) {
             this.lastAudioAt = -1L;
+            this.lastMediaAt = -1L;
+            this.call = false;
             return RELEASE;
         }
         if (audio && isMedia(atype)) {
+            this.lastMediaAt = now;
+            this.call = false;
             return REQUEST;
         }
         if (audio) {
+            boolean c = "telephony".equals(atype);
+            if (c && !this.call) {
+                this.musicBefore = this.lastMediaAt >= 0L && now >= this.lastMediaAt && now - this.lastMediaAt <= AFTER_CALL_MS;
+            }
+            this.call = c;
             return HOLD;    // telephony/speech/alert on the main stream: never start, never drop mid-call
         }
-        if (this.lastAudioAt >= 0L && now - this.lastAudioAt <= RELEASE_AFTER_MS && now >= this.lastAudioAt) {
+        if (this.lastAudioAt >= 0L && now - this.lastAudioAt <= (this.call && this.musicBefore ? AFTER_CALL_MS : RELEASE_AFTER_MS) && now >= this.lastAudioAt) {
             return HOLD;
         }
+        this.call = false;
         return RELEASE;
     }
 
