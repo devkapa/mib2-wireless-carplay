@@ -17,6 +17,7 @@
 #   U  D-093 lab with the stock AP already on 5 GHz (as after the coding change): dumps + step=stock, nothing moved
 #   V  D-093 lab in car mode (W2_FOREGROUND=0): the green-menu script stays on screen with each step until "5 GHz LAB
 #      FINISHED", and only then says the menu can be left
+#   Y  D-101: directions over the cable (launcher link + library)
 #   X  D-098/D-099: 2.4 GHz tuning, TCP settings, the permanent mode
 set -u
 export LC_ALL=C    # deterministic sed -n l escaping (POSIX \NNN for high bytes), as on the unit
@@ -124,7 +125,9 @@ timeline() {   # phone/plug-in events once the session has started; runs in the 
     echo "    (n=  11)[4E0D] WirelessCarPlayUpdate:"; echo "        (n=   5)[    0] Status: 01"
     echo "    (n=  80)[FFFB] LocationInformation:"   # D-078: a wired session's position must never reach the card
     echo "        (n=  75)[    0] NMEASentence: \$GPGGA,123519.00,4807.038000,N,01131.000000,E,6,08,0.9,545.4,M,,M,,*47"
-    echo "        (n=  70)[    0] NMEASentence: \$GPRMC,123519.00,A,4807.038000,N,01131.000000,E,0.0,0.0,211026,,,E*6A"; } >> "$D/iap2.log"
+    echo "        (n=  70)[    0] NMEASentence: \$GPRMC,123519.00,A,4807.038000,N,01131.000000,E,0.0,0.0,211026,,,E*6A"
+    # D-101: a route message as the stock driver prints it (exact form from the emulated driver); "Hidden Road" in hex
+    echo "    (n=  52)[5201] RouteGuidanceUpdate"; echo "00 06 00 00 52 00 00 10 00 03 48 69 64 64 65 6E 20 52 6F 61 64 00 00 05 00 0F 01)"; } >> "$D/iap2.log"
   sleep 4
   python3 - "$D/uap.json" <<'EOF'
 import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["sta"]=["aa:bb:cc:00:11:22"]; json.dump(s,open(p,"w"))
@@ -150,6 +153,8 @@ nosecret() {   # $1 = dir: the passphrase must not leave iap2.cfg / iap2*.log
   check "passphrase only in iap2 config/log copies" '[ -z "$hits" ]'
   pos=$(grep -l '4807\.038' "$1"/w2/* 2>/dev/null)
   check "D-078: no NMEA position in any copy on the card" '[ -z "$pos" ]'
+  road=$(grep -l '48 69 64 64 65 6E' "$1"/w2/* 2>/dev/null)
+  check "D-101: no road name in any copy on the card" '[ -z "$road" ]'
 }
 
 echo "== dry run with $SHELL_UNDER_TEST  (work dir $base)"
@@ -171,7 +176,7 @@ ie=$(grep '^HS_IE_apple=' "$A/w2/hotspot.state.done" | cut -d= -f2)
 check "Apple IE bytes (len 0x41, flags 21, TLV 1/2/3, TLV 6)" "[ '$ie' = '0xdd4100a0400000020021010a564f4c4b53574147454e02064841524d414e031b434c55385f4d4d58325f56575f45525f4731335f31323950524f440606c441fe00240a' ]"
 check "overlay: Channel=36 inside [WiFi]"       "grep -q '^Channel=36\$' '$O' && ! grep -q '^Channel=11' '$O'"
 check "overlay: [bluetooth] with mac"           "grep -q '^\[bluetooth\]' '$O' && grep -q '^mac=c4:41:fe:00:24:0a\$' '$O' && grep -q '^id=2\$' '$O'"
-check "overlay: [ident] recvmsgs"               "grep -q '^recvmsgs=0x4E0D,0x4E0E\$' '$O'"
+check "overlay: no [ident] section by default"  "! grep -q '^\[ident\]' '$O'"
 check "overlay: credentials carried verbatim"   "grep -q '^Passphrase=$SECRET\$' '$O' && grep -q '^SSID=VW_WLAN_00b301\$' '$O'"
 check "event: 0x5702"                           "grep -q 'phone sent RequestAccessoryWiFi' '$E'"
 check "event: [4E0D]"                           "grep -q 'iAP2 \[4E0D\] seen' '$E'"
@@ -199,10 +204,10 @@ nosecret "$B"
 
 echo "-- C: all new toggles off, no /var/bdaddr"
 C="$base/C"; setup "$C"
-run "$C" W2_5GHZ=0 W2_APPLEIE=0 W2_IE107=0 W2_IDENT=0
+run "$C" W2_5GHZ=0 W2_APPLEIE=0 W2_IE107=0 W2_IDENT=1
 L="$C/w2/install.log"
 check "no hotspot command that changes state"  "! grep -qE 'bss_stop|bss_start|sys_cfg_custom_ie -1|sys_cfg_channel_ext [0-9]|sys_cfg_rates 0' '$C/uap.json.calls'"
-check "no [bluetooth]/[ident]; Channel=11"     "! grep -qE '^\[(bluetooth|ident)\]' '$C/w2/iap2_run.cfg' && grep -q '^Channel=11\$' '$C/w2/iap2_run.cfg'"
+check "no [bluetooth]; [ident] on request; Channel=11" "grep -q '^recvmsgs=0x4E0D,0x4E0E\$' '$C/w2/iap2_run.cfg' && ! grep -qE '^\[bluetooth\]' '$C/w2/iap2_run.cfg' && grep -q '^Channel=11\$' '$C/w2/iap2_run.cfg'"
 check "BT undetermined logged"                 "grep -q 'not present - car BT address undetermined' '$L' && grep -q 'hint only (not used)' '$L'"
 check "stock iap2.cfg byte-identical"          "cmp -s '$C/etc/iap2.cfg' '$C/stock.orig'"
 nosecret "$C"
@@ -651,6 +656,31 @@ check "X: the daemon's death ended the session"   "grep -q 'daemon exited after'
 check "X: power and TCP settings stock again"     "python3 -c \"import json;s=json.load(open('$X/uap.json'));assert s['ch']==11 and s['txp']==9 and s['ies']==[],s\" && grep -qx 'net.inet.tcp.delack_ticks=23' '$X/sysctl.db' && grep -qx 'kern.sbmax=262144' '$X/sysctl.db'"
 check "X: no self-test, no evidence copies"       "grep -q 'at install time' '$X/w2/selftest.out' && [ ! -f '$X/w2/diag.txt' ]"
 nosecret "$X"
+
+echo "-- Y: D-101 directions over the cable: linked, idempotent, a foreign launcher left alone, removed, off"
+Y="$base/Y"; setup "$Y"; mkdir -p "$Y/eso/apps" "$Y/shmem"
+WN="$here/../wired-cluster-nav"; cp "$WN/mm-ipod.sh" "$WN/bin/libwirednav.so" "$Y/w2/"
+printf '#!/bin/sh\necho "stock pre=$LD_PRELOAD args=$*"\n' > "$Y/stock"; chmod 755 "$Y/stock"
+timeline "$Y" & TL=$!
+run "$Y" W2_ESOBIN="$Y/eso" W2_RGWDIR="$Y/ram/rgw" W2_SHMEM="$Y/shmem" W2_WINDOW=30
+wait $TL 2>/dev/null
+L="$Y/w2/install.log"
+check "armed" "grep -q 'wirednav: armed for the next plug-in' '$L' && [ -f '$Y/ram/rgw/libwirednav.so' ]"
+check "a log copy with the route message redacted" "grep -q '<bytes redacted>' '$Y'/w2/iap2*.log && grep -q '5201. RouteGuidanceUpdate' '$Y'/w2/iap2*.log"
+check "uninstall removed the link" "[ ! -e '$Y/eso/apps/mm-ipod' ] && grep -q 'wirednav: link removed' '$L' && [ ! -e '$Y/shmem/wcar_rgw.off' ]"
+sed 's/^exec /echo "pre=$LD_PRELOAD"; unset LD_PRELOAD; exec /' "$WN/mm-ipod.sh" > "$Y/show.sh"
+show() { WN_LIB="$1" WN_SHMEM="$Y/shmem" WN_STOCK="$Y/stock" "$SHELL_UNDER_TEST" "$Y/show.sh" -d "iap2,a=1" "x y"; }
+check "launcher: library loaded, arguments unchanged" "show '$Y/ram/rgw/libwirednav.so' | grep -q '^pre=$Y/ram/rgw/libwirednav.so\$' && show '$Y/ram/rgw/libwirednav.so' | grep -q 'args=-d iap2,a=1 x y\$'"
+check "launcher: library gone = stock" "show '$Y/none.so' | grep -q '^pre=\$'"
+: > "$Y/shmem/wcar_rgw.off"
+check "launcher: refused earlier = stock" "show '$Y/ram/rgw/libwirednav.so' | grep -q '^pre=\$'"
+printf '#!/bin/sh\n# somebody else\n' > "$Y/eso/apps/mm-ipod"
+run "$Y" W2_ESOBIN="$Y/eso" W2_RGWDIR="$Y/ram/rgw" W2_SHMEM="$Y/shmem" W2_WINDOW=3
+check "a foreign launcher is left alone" "grep -q 'is not ours - left alone' '$L' && grep -q 'somebody else' '$Y/eso/apps/mm-ipod'"
+rm -f "$Y/eso/apps/mm-ipod"
+run "$Y" W2_ESOBIN="$Y/eso" W2_RGWDIR="$Y/ram/rgw" W2_SHMEM="$Y/shmem" W2_WINDOW=3 W2_WIREDNAV=0
+check "W2_WIREDNAV=0: nothing linked" "grep -q 'wirednav: off' '$L' && [ ! -e '$Y/eso/apps/mm-ipod' ]"
+nosecret "$Y"
 
 echo "== $SHELL_UNDER_TEST: $fails failure(s)"
 [ "$fails" = 0 ] && rm -rf "$base"

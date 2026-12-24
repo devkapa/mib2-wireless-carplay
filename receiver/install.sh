@@ -43,9 +43,11 @@
 #   W2_BTORDER=rev        /var/bdaddr byte order: rev = file holds the address LSB first (HCI order, INFERENCE), fwd = as is
 #   W2_BDADDR_WAIT=60     max seconds to wait for libbtiap's "local BD_ADDR" line after the btstack restart
 #   W2_BTCFG=1            write the [bluetooth] section into the armed iap2.cfg (needs a determined address)
-#   W2_IDENT=1            [ident] recvmsgs=0x4E0D,0x4E0E: declare WirelessCarPlayUpdate + DeviceTransportIdentifierNotification
-#                         (the stock driver declares them from config but has no handler: it logs "Invalid packet" and drops
-#                         them; set 0 if the phone answers with IdentificationRejected [1D03])
+#   W2_IDENT=0            1 = [ident] recvmsgs=0x4E0D,0x4E0E in the stock driver's config (trial 4 only: watch the phone's
+#                         wireless offer over the cable). D-101: the stock driver knows neither message and loses one of
+#                         its 3 receive buffers for each, so never leave it on.
+#   W2_WIREDNAV=1         D-101: CarPlay directions on the cluster over the cable: RAM link /eso/bin/apps/mm-ipod -> a wrapper
+#                         that starts the stock mm-ipod with libwirednav.so. Works from the next plug-in. 0 = off
 # iAP2 over Bluetooth (handoff PIECEs 1+2, DEFAULT OFF - enable deliberately):
 #   W2_BTIAP=0            1 = preload libbtiap.so into btstack (RAM overlay + marker + btstack restart; BT calls/audio
 #                         drop for a few seconds). Adds the iAP2 SDP record + RFCOMM server channel via the stock Blue SDK
@@ -140,7 +142,8 @@ sta_count() {
 # "NMEASentence: $GPGGA,..."). Every copy to the card goes through this filter; nothing else in the log changes.
 log_redacted() {
   sed -e 's/NMEASentence.*/NMEASentence: <position redacted>/' -e 's/[$]G[A-Z][A-Z][A-Z][A-Z],.*/<NMEA redacted>/' \
-      -e 's/[$]PA[A-Z][A-Z][A-Z],.*/<NMEA redacted>/' "$1" > "$2" 2>/dev/null
+      -e 's/[$]PA[A-Z][A-Z][A-Z],.*/<NMEA redacted>/' \
+      -e 's/^ *[0-9A-F][0-9A-F]\( [0-9A-F][0-9A-F]\)*)* *$/<bytes redacted>/' "$1" > "$2" 2>/dev/null   # D-101: road names, in hex
 }
 MDNSD_RUN="${W2_MDNSD_RUN:-/var/run/mdnsd}"     # factory mdnsd socket dir (override only for the host dry run)
 MDNSD_BIN="${W2_MDNSD_BIN:-/mnt/app/armle/usr/sbin/mdnsd}"
@@ -857,7 +860,7 @@ if [ -n "$BTMAC" ] && [ "${W2_BTCFG:-1}" = 1 ]; then
     echo "connectstatus=${W2_BTSTATUS:-enable}"; echo "mac=$BTMAC"; } >> "$RUNCFG"
   log "iap2.cfg: [bluetooth] section added (mac=$BTMAC)"
 else log "iap2.cfg: no [bluetooth] section (address undetermined or W2_BTCFG=0)"; fi
-if [ "${W2_IDENT:-1}" = 1 ]; then   # ident_info_recvmsgs @0xbd48 appends these after the table walk (strtoul base 0)
+if [ "${W2_IDENT:-0}" = 1 ]; then   # ident_info_recvmsgs @0xbd48 appends these after the table walk (strtoul base 0)
   { echo ""; echo "[ident]"; echo "recvmsgs=${W2_RECVMSGS:-0x4E0D,0x4E0E}"; } >> "$RUNCFG"
   log "iap2.cfg: [ident] recvmsgs=${W2_RECVMSGS:-0x4E0D,0x4E0E}"
 else log "iap2.cfg: no [ident] section (W2_IDENT=0)"; fi
@@ -871,6 +874,29 @@ else log "WARNING: $STOCK does not show [WiFi] after pmlink - the credential pat
 grep -q "^Channel=${APCH:-x}\$" "$STOCK" 2>/dev/null && log "overlay: Channel=$APCH matches the AP" \
   || log "WARNING: overlay Channel= does not match the AP channel ${APCH:-?}"
 grep -q '^\[bluetooth\]' "$STOCK" 2>/dev/null && log "overlay: [bluetooth] section visible"
+
+# D-101: directions over the cable. The copies live in RAM, so pulling the SD card cannot break wired CarPlay; they are
+# never rewritten while in place (a running mm-ipod has the library mapped).
+wired_nav() {
+  RGWDIR="${W2_RGWDIR:-/ramdisk/wcar_rgw}"; RGWLINK="${W2_ESOBIN:-/eso/bin}/apps/mm-ipod"
+  [ -f "$W2/mm-ipod.sh" ] && [ -f "$W2/libwirednav.so" ] || { log "wirednav: not packaged - wired CarPlay stays stock"; return; }
+  if [ -e "$RGWLINK" ]; then
+    if grep -q libwirednav "$RGWLINK" 2>/dev/null; then log "wirednav: already in place"
+    else log "wirednav: $RGWLINK exists and is not ours - left alone"; fi
+    return
+  fi
+  mkdir -p "$RGWDIR" 2>/dev/null
+  for f in mm-ipod.sh libwirednav.so; do
+    cp "$W2/$f" "$RGWDIR/$f" 2>/dev/null
+    set -- $(wc -c < "$W2/$f") $(wc -c < "$RGWDIR/$f" 2>/dev/null)
+    [ -n "$2" ] && [ "$1" = "$2" ] || { log "wirednav: copy of $f to $RGWDIR failed - wired CarPlay stays stock"; return; }
+  done
+  chmod 755 "$RGWDIR/mm-ipod.sh" "$RGWDIR/libwirednav.so"
+  "$W2/pmlink" add "$RGWDIR/mm-ipod.sh" "$RGWLINK" >> "$LOG" 2>&1
+  if grep -q libwirednav "$RGWLINK" 2>/dev/null; then log "wirednav: armed for the next plug-in ($RGWLINK, RAM only)"
+  else log "wirednav: the link is not visible - wired CarPlay stays stock"; "$W2/pmlink" del "$RGWLINK" >> "$LOG" 2>&1; fi
+}
+if [ "${W2_WIREDNAV:-1}" = 1 ]; then wired_nav; else log "wirednav: off (W2_WIREDNAV=0)"; fi
 
 # ---------------------------------------------------------------------------------------------------------------
 # pf firewall (2026-10-13, trial-5 BT chain review B3). The stock /etc/pf.conf (loaded at boot with `pfctl -ef`)
@@ -1248,6 +1274,7 @@ poll_tick() {
 save_iap2_log() {   # latest copy under the old name too (uninstall.sh and the manifest read it)
   [ "${W2_PERM:-0}" = 1 ] && return 0
   [ -f "$IAP2LOG" ] && log_redacted "$IAP2LOG" "$W2/iap2.log"
+  [ -f "$SHMEM/wcar_rgw.log" ] && cp "$SHMEM/wcar_rgw.log" "$W2/wcar_rgw.log" 2>/dev/null   # D-101 (no road names in it)
   [ -f "$STATUS" ] && cp "$STATUS" "$W2/status.txt" 2>/dev/null
   [ -f "$ARMF" ] && cp "$ARMF" "$W2/wcar_arm.txt" 2>/dev/null
   [ -f "$BTFILE" ] && cp "$BTFILE" "$W2/wcar_bt.txt" 2>/dev/null

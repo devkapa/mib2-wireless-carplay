@@ -15,7 +15,7 @@ if [ -f "$W/w2/install.log" ]; then
   mkdir -p "$W/w2/run$n"
   for f in "$W"/w2/*; do
     case "${f##*/}" in
-      wcard_v2|wcar_selftest|pmlink|install.sh|uninstall.sh|iap2.cfg|iap2btd|SHA256SUMS.txt|trial.env) ;;
+      wcard_v2|wcar_selftest|pmlink|install.sh|uninstall.sh|iap2.cfg|iap2btd|libwirednav.so|mm-ipod.sh|SHA256SUMS.txt|trial.env) ;;
       PhoneCustomer|lab5g|wcar_v2.id|wcar_phones.txt|run[0-9]*) ;;
       *) mv "$f" "$W/w2/run$n/" 2>/dev/null;;
     esac

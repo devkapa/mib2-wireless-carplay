@@ -12,6 +12,7 @@ tied to exact binary hashes and refuses to load anywhere else.
 | Song title and artist on the instrument cluster | works in the car |
 | Song text on one line | host-tested, not yet run in the car |
 | CarPlay directions on the cluster's navigation page | host-tested, not yet run in the car |
+| The same directions with CarPlay over the cable | host-tested and run inside the unit's own iAP2 driver under emulation, not yet run in the car |
 | Recent calls, dial, answer and hang up from the cluster | host-tested, not yet run in the car |
 | Lanes, exit numbers, phone battery, missed calls, favourites on the cluster; radio arrow keys follow the radio setting | host-tested; unknown which of these this cluster draws |
 | 2.4 GHz tuning (20 MHz, more transmit power, larger buffers, phone link statistics) | host-tested; its effect is not measured |
@@ -27,6 +28,7 @@ does not.
 |---|---|
 | `btstack-inject/` | small module loaded into the unit's Bluetooth stack: adds the iAP2 service record and a data bridge |
 | `iap2-engine/` | iAP2 over Bluetooth: identification, authentication through **the car's own** Apple chip, Wi-Fi hand-over, now playing, route guidance, calls |
+| `wired-cluster-nav/` | library loaded into the stock `mm-ipod`: asks for route guidance when CarPlay runs over the cable |
 | `receiver/` | the AirPlay/CarPlay receiver: pairing, encrypted control, H.264 to the unit's decoder, audio, touch, install scripts |
 | `receiver/perm/` | the permanent install: start gate, supervisor, installer, uninstaller |
 | `hmi/` | Java side in the unit's HMI: status popups, CarPlay screen, keys, cluster text, directions, calls |
@@ -46,6 +48,7 @@ Some dry runs need files from your own unit in `unit-files/` (`etc/mm/iap2.cfg`,
 ```sh
 cd receiver && ./build_host.sh        # C tests + loopback session; needs python3 with "cryptography"
 cd iap2-engine && ./build_host.sh     # iAP2 tests + a simulated phone
+wired-cluster-nav/build.sh            # host tests; the ARM build and the emulated driver need files from your unit
 receiver/test/dryrun_parallel.sh      # installer on a fake unit, 4 shells (needs unit-files/)
 receiver/test/check_perm.sh           # permanent install on a fake unit (needs unit-files/)
 ```

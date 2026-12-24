@@ -46,9 +46,10 @@ mkdir -p "$dist/PhoneCustomer"
 cp "$btiap/bin/libbtiap.so" "$dist/PhoneCustomer/libbtiap.so"
 cp "$btiap/btstack_wrapper.sh" "$dist/PhoneCustomer/btstack"
 cp "$btd/bin/iap2btd" "$dist/iap2btd"
+cp "$here/../wired-cluster-nav/bin/libwirednav.so" "$here/../wired-cluster-nav/mm-ipod.sh" "$dist/"   # D-101
 mkdir -p "$dist/lab5g/config"; cp "$here/lab5g/config/80211d_domain.conf" "$dist/lab5g/config/"   # D-092 5 GHz lab
-chmod 755 "$dist/PhoneCustomer/libbtiap.so" "$dist/PhoneCustomer/btstack" "$dist/iap2btd"
-( cd "$dist" && for f in wcard_v2 wcar_selftest pmlink install.sh uninstall.sh iap2btd PhoneCustomer/libbtiap.so PhoneCustomer/btstack lab5g/config/80211d_domain.conf; do shasum -a 256 "$f"; done > SHA256SUMS.txt )
+chmod 755 "$dist/PhoneCustomer/libbtiap.so" "$dist/PhoneCustomer/btstack" "$dist/iap2btd" "$dist/libwirednav.so" "$dist/mm-ipod.sh"
+( cd "$dist" && for f in wcard_v2 wcar_selftest pmlink install.sh uninstall.sh iap2btd libwirednav.so mm-ipod.sh PhoneCustomer/libbtiap.so PhoneCustomer/btstack lab5g/config/80211d_domain.conf; do shasum -a 256 "$f"; done > SHA256SUMS.txt )
 echo "staged $dist"
 cat "$dist/SHA256SUMS.txt"
 echo "iap2.cfg staged ($(wc -l < "$dist/iap2.cfg" | tr -d ' ') lines; contains credentials, not listed)"

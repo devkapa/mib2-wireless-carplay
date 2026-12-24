@@ -8,7 +8,7 @@ src="${W2_DIST:-$here/dist/w2}"; dist="${PERM_DIST:-$here/dist/perm}"
 [ -f "$src/wcard_v2" ] && [ -f "$src/iap2.cfg" ] || { echo "run package_w2.sh first"; exit 1; }
 rm -rf "${dist:?}"; mkdir -p "$dist/w2/PhoneCustomer"
 : > "$dist/SIZES"
-for f in wcard_v2 iap2btd pmlink install.sh uninstall.sh iap2.cfg PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do
+for f in wcard_v2 iap2btd pmlink install.sh uninstall.sh iap2.cfg libwirednav.so mm-ipod.sh PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do
   cp "$src/$f" "$dist/w2/$f"; echo "$f $(wc -c < "$src/$f" | tr -d ' ')" >> "$dist/SIZES"
 done
 cp "$src/wcar_selftest" "$dist/"

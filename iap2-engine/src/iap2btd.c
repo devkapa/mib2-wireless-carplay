@@ -30,6 +30,7 @@
 #undef NULL            /* plat.h (QNX branch) and stddef disagree on the spelling */
 #include "iap2.h"
 #include "iap2btd.h"
+#include "rg_text.h"
 
 #ifdef WCAR_HOST
 #include <stdlib.h>
@@ -578,54 +579,9 @@ void btd_rg_write(struct btd *b, const iap2_rg *rg)
     if (!b->rg_path[0]) return;
     static char out[3400];
     int live = rg && rg->updates;
-    const iap2_rg_man *m[3] = {0, 0, 0};
-    if (live) {   /* the current maneuver and the next two by index */
-        int want = rg->cur, k, i;
-        for (k = 0; k < 3; k++) {
-            const iap2_rg_man *best = 0;
-            for (i = 0; i < IAP2_RG_MAN; i++) {
-                const iap2_rg_man *x = &rg->man[i];
-                if (x->idx < 0 || (want >= 0 && x->idx < want)) continue;
-                if (k && m[k - 1] && x->idx <= m[k - 1]->idx) continue;
-                if (!best || x->idx < best->idx) best = x;
-            }
-            m[k] = best;
-        }
-    }
+    const iap2_rg_man *m[3];
     b->rg_seq++;
-    int n = snprintf(out, sizeof out,
-        "proto=1\nseq=%u\nlive=%d\napp=%s\nappsupp=%d\nstate=%d\nmstate=%d\nvisible=%d\ndist_m=%lld\ndist_unit=%d\n"
-        "man_dist_m=%lld\nman_dist_unit=%d\ntleft_s=%lld\neta=%lld\ncur=%d\ncount=%d\n",
-        b->rg_seq, live, live ? rg->app : "", live ? rg->app_supp : -1, live ? rg->state : -1, live ? rg->mstate : -1,
-        live ? rg->visible : -1, live ? (long long)rg->dist_m : -1LL, live ? rg->dist_unit : -1,
-        live ? (long long)rg->man_dist_m : -1LL, live ? rg->man_dist_unit : -1, live ? (long long)rg->tleft_s : -1LL,
-        live ? (long long)rg->eta : -1LL, live ? rg->cur : -1, live ? rg->count : -1);
-    for (int k = 0; k < 3 && n > 0 && n < (int)sizeof out; k++) {
-        const iap2_rg_man *x = m[k];
-        n += snprintf(out + n, sizeof out - (size_t)n, "m%d_idx=%d\nm%d_type=%d\nm%d_side=%d\nm%d_junction=%d\nm%d_angle=%d\nm%d_dist_m=%lld\n",
-                      k + 1, x ? x->idx : -1, k + 1, x ? x->type : -1, k + 1, x ? x->side : -1, k + 1, x ? x->junction : -1,
-                      k + 1, x ? x->exit_angle : IAP2_RG_NOANGLE, k + 1, x ? (long long)x->dist_m : -1LL);
-    }
-    if (n > 0 && n < (int)sizeof out) {
-        /* D-100: the lanes to show now, "position,status,highlight,angle/angle;..." */
-        n += snprintf(out + n, sizeof out - (size_t)n, "lanes=");
-        for (int i = 0; live && rg->lane_show == 1 && rg->lane_sel >= 0 && i < IAP2_LANE_SETS; i++) {
-            const iap2_lane_set *s = &rg->lanes[i];
-            if (s->idx != rg->lane_sel) continue;
-            for (int k = 0; k < s->n && n < (int)sizeof out; k++) {
-                const iap2_lane *l = &s->lane[k];
-                n += snprintf(out + n, sizeof out - (size_t)n, "%s%d,%d,%d,", k ? ";" : "", l->pos, l->status, l->hl);
-                for (int j = 0; j < l->nang && n < (int)sizeof out; j++)
-                    n += snprintf(out + n, sizeof out - (size_t)n, "%s%d", j ? "/" : "", l->ang[j]);
-            }
-        }
-        if (n < (int)sizeof out)
-            n += snprintf(out + n, sizeof out - (size_t)n, "\nm1_exit=%s\n", m[0] ? m[0]->exit : "");
-    }
-    if (n > 0 && n < (int)sizeof out)
-        n += snprintf(out + n, sizeof out - (size_t)n, "road=%s\ndest=%s\nm1_desc=%s\nm1_after=%s\nm2_after=%s\nversion=iap2btd-rg-1\n",
-                      live ? rg->road : "", live ? rg->dest : "", m[0] ? m[0]->desc : "", m[0] ? m[0]->after : "",
-                      m[1] ? m[1]->after : "");
+    int n = rg_text(out, sizeof out, rg, b->rg_seq, "iap2btd-rg-1", m);
     if (n <= 0) return;
     if (n >= (int)sizeof out) n = (int)sizeof out - 1;
     if (b->rg_seq <= 20 || b->rg_seq % 50 == 0) {

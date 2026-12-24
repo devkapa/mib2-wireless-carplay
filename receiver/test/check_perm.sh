@@ -27,8 +27,8 @@ echo run >> '"$U"'/runs; . "$1/trial.env"; echo "$W2_PERM $W2_5GHZ $W2_FOREGROUN
 exec sleep 1000' > "$W/perm/w2/install.sh"
 echo '#!/bin/sh
 echo stop >> '"$U"'/runs' > "$W/perm/w2/uninstall.sh"
-for f in wcard_v2 iap2btd pmlink iap2.cfg PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "payload $f" > "$W/perm/w2/$f"; done
-sizes() { : > "$W/perm/SIZES"; for f in wcard_v2 iap2btd pmlink install.sh uninstall.sh iap2.cfg PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "$f $(wc -c < "$W/perm/w2/$f" | tr -d ' ')" >> "$W/perm/SIZES"; done; }
+for f in wcard_v2 iap2btd pmlink iap2.cfg libwirednav.so mm-ipod.sh PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "payload $f" > "$W/perm/w2/$f"; done
+sizes() { : > "$W/perm/SIZES"; for f in wcard_v2 iap2btd pmlink install.sh uninstall.sh iap2.cfg libwirednav.so mm-ipod.sh PhoneCustomer/btstack PhoneCustomer/libbtiap.so; do echo "$f $(wc -c < "$W/perm/w2/$f" | tr -d ' ')" >> "$W/perm/SIZES"; done; }
 sizes
 echo '#!/bin/sh
 echo ARM_SELFTEST ALL PASS' > "$W/perm/wcar_selftest"; chmod 755 "$W/perm/wcar_selftest"

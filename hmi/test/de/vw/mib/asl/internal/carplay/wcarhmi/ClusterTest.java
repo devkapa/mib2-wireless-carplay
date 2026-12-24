@@ -29,7 +29,8 @@ public class ClusterTest {
     static final class Rec implements ClusterNav.Out {
         boolean car;
         ClusterNav.Shown last;
-        int shows, clears;
+        int shows, clears, holds;
+        public void hold() { holds++; }
         public boolean carGuiding() { return car; }
         public void show(ClusterNav.Shown s, ClusterNav.Shown before) { last = s; shows++; }
         public void clear(boolean c) { last = null; clears++; }
@@ -109,6 +110,36 @@ public class ClusterTest {
         ln.step(RouteFeed.parse(withLanes), true, 2000, l);
         ln.step(RouteFeed.parse(lr), true, 3000, l);
         check(lo.shows == 2 && lo.last.lanes.equals("") && lo.last.exit.equals(""), "lanes go when the phone hides them");
+
+        // D-101: the same over the cable, from its own file
+        File cd = new File(a[0]);
+        cd.mkdirs();
+        RouteFeed.PATH = new File(cd, "rg.txt").getPath();
+        RouteFeed.WIRED = new File(cd, "rgw.txt").getPath();
+        new File(RouteFeed.PATH).delete();
+        WcarHmiBridge.writeSmall(RouteFeed.WIRED, route(1, 640, 0, 1, 1, none, "Low Rd", -1, -1));
+        Rec co = new Rec();
+        ClusterNav cn = new ClusterNav(co);
+        cn.tick(false, false, 1000, l);
+        check(co.shows == 0 && co.holds == 0, "no session: the cable's file is not used");
+        for (int i = 2; i < 42; i++) cn.tick(false, true, i * 1000L, l);
+        check(co.shows == 1 && co.last.dist == 640 && co.holds > 10 && co.holds < 20, "cable: shown once, the stock text held off");
+        cn.tick(true, true, 43000, l);
+        check(co.clears == 1 && co.last == null, "our wireless session takes over: the cable's directions go");
+        WcarHmiBridge.writeSmall(RouteFeed.PATH, route(1, 300, 0, 2, 1, none, "Up Rd", -1, -1));
+        int before = co.holds;
+        cn.tick(true, true, 44000, l);
+        check(co.last != null && co.last.dist == 300 && co.holds == before, "wireless file while both are there; no hold");
+        cn.tick(false, true, 45000, l);
+        check(co.clears == 2 && co.last != null && co.last.dist == 640, "back to the cable");
+        co.car = true;
+        cn.tick(false, true, 46000, l);
+        check(co.clears == 3 && co.last == null, "cable: the car's own navigation wins");
+        co.car = false;
+        cn.tick(false, true, 47000, l);
+        cn.tick(false, false, 48000, l);
+        check(co.clears == 4 && co.last == null, "unplugged: withdrawn");
+        check(!StockGate.stockCarPlay(), "no smartphone service: not a cable session");
 
         // calls + recents
         String tel = "proto=1\nseq=4\nlive=1\nrecents=3\ncall=2\t1\tU-1\t0400000003\tBob\ncall=6\t1\tU-2\t1\t\n"

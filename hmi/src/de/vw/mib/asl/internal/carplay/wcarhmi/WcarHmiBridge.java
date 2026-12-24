@@ -394,7 +394,8 @@ public final class WcarHmiBridge implements Runnable {
                             NightMode.tick(this.on && !this.nonight, logger);
                             NavHandover.get().tick(ours && !this.nonav, v.nav, logger);
                             GpsFeed.get().tick(ours && !this.nogps, logger);
-                            ClusterNav.get().tick(ours && !this.nonav && !this.nocnav, now, logger);   // D-097
+                            boolean cnav = this.on && !this.nonav && !this.nocnav;
+                            ClusterNav.get().tick(ours && cnav, cnav && StockGate.stockCarPlay(), now, logger);   // D-097, D-101
                         } catch (LinkageError e) {
                             D079_ENABLED = false;
                             log("d079: disabled (" + e + ")");

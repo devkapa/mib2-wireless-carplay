@@ -13,7 +13,7 @@ check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((f
 
 W="$base/wcar"; mkdir -p "$W/on" "$W/w2/PhoneCustomer" "$W/w2/lab5g/config" "$base/bin"
 : > "$W/on/w2"; : > "$W/on/w2.again"
-for f in wcard_v2 wcar_selftest pmlink uninstall.sh iap2.cfg iap2btd SHA256SUMS.txt trial.env wcar_v2.id wcar_phones.txt; do
+for f in wcard_v2 wcar_selftest pmlink uninstall.sh iap2.cfg iap2btd libwirednav.so mm-ipod.sh SHA256SUMS.txt trial.env wcar_v2.id wcar_phones.txt; do
   echo "payload $f" > "$W/w2/$f"; done
 echo lib > "$W/w2/PhoneCustomer/libbtiap.so"; echo table > "$W/w2/lab5g/config/80211d_domain.conf"
 cat > "$W/w2/install.sh" <<'EOF'
@@ -48,7 +48,7 @@ R1="$W/w2/run1"
 check "2: session 1's files in run1/"              "grep -qx 'session 1' '$R1/install.log' && grep -q 'session 1' '$R1/events.txt' && grep -qx 'radio 1' '$R1/radio_before.txt' && grep -qx 'slog 1' '$R1/diag/slog_start.txt'"
 check "2: stale hotspot.state + pid moved too"     "[ -f '$R1/hotspot.state' ] && [ -f '$R1/wcard_v2.pid' ]"
 check "2: install ran again (session 2)"           "grep -qx 'session 2' '$W/w2/install.log' && grep -qx 'radio 2' '$W/w2/radio_before.txt'"
-check "2: payload and identity stayed in place"    "for f in wcard_v2 wcar_selftest pmlink uninstall.sh iap2.cfg iap2btd SHA256SUMS.txt trial.env wcar_phones.txt; do grep -q 'payload' '$W/w2/'\$f || exit 1; done; [ -f '$W/w2/PhoneCustomer/libbtiap.so' ] && [ -f '$W/w2/lab5g/config/80211d_domain.conf' ] && [ -x '$W/w2/install.sh' ] && grep -qx 'id updated 2' '$W/w2/wcar_v2.id' && [ ! -e '$R1/wcar_v2.id' ] && [ ! -e '$R1/trial.env' ]"
+check "2: payload and identity stayed in place"    "for f in wcard_v2 wcar_selftest pmlink uninstall.sh iap2.cfg iap2btd libwirednav.so mm-ipod.sh SHA256SUMS.txt trial.env wcar_phones.txt; do grep -q 'payload' '$W/w2/'\$f || exit 1; done; [ -f '$W/w2/PhoneCustomer/libbtiap.so' ] && [ -f '$W/w2/lab5g/config/80211d_domain.conf' ] && [ -x '$W/w2/install.sh' ] && grep -qx 'id updated 2' '$W/w2/wcar_v2.id' && [ ! -e '$R1/wcar_v2.id' ] && [ ! -e '$R1/trial.env' ]"
 check "2: the w2 marker is used up"                "[ ! -f '$W/on/w2' ] && [ -f '$W/on/w2.done' ]"
 
 echo "== $SH: $fails failure(s)"

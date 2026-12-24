@@ -151,6 +151,14 @@ final class NavHandover implements ASLNavigationServicesListener {
         }
     }
 
+    /** D-101, ASL thread: the same for a stock session. Never set true again here: stock does that itself, and false when
+     *  the phone stops guiding */
+    void holdStockText() {
+        if (ENABLED && !this.applied && this.shown()) {
+            ServiceManager.aslPropertyManager.valueChangedBoolean(P_ROUTE_GUIDANCE_ACTIVE, false);
+        }
+    }
+
     private void exbox(GuidanceState s) {
         if (!ENABLED) {
             return;

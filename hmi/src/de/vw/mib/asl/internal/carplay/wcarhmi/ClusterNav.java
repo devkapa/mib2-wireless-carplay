@@ -16,6 +16,8 @@ import generated.de.vw.mib.asl.internal.ListManager;
  *   ASLNavBAPAPI     distance to the turn + bargraph, turn-to road + exit number, distance and time to the destination
  *   list 742         D-100 the lanes, drawn only while the car's own setting "lane guidance" is on
  * The car's own guidance always wins: while it runs nothing here writes. Written on the ASL thread, changes only.
+ * D-101: a stock CarPlay session over the cable is shown the same way from its own file. Stock then sets "navigation on
+ * the mobile device" (2910009) whenever the phone starts guiding, so that is taken back for as long as we draw.
  * Opt-out marker wcarhmi.nocnav. Road names are never logged.
  */
 final class ClusterNav {
@@ -33,6 +35,9 @@ final class ClusterNav {
         void show(Shown s, Shown before);
 
         void clear(boolean carGuiding);
+
+        /** cable only: stock may have announced "navigation on the mobile device" again */
+        void hold();
     }
 
     /** everything on the screen */
@@ -62,6 +67,8 @@ final class ClusterNav {
     private boolean leftTraffic;                    // the phone does not send the side with every turn
     private long lastTurnAt;
     private String said = "";
+    private boolean wired;                          // which session the shown directions belong to
+    private int held;
 
     ClusterNav(Out out) {
         this.out = out;
@@ -74,8 +81,19 @@ final class ClusterNav {
         return inst;
     }
 
-    void tick(boolean enabled, long now, AslHmiSink.Log l) {
-        this.step(enabled ? RouteFeed.read() : null, enabled, now, l);
+    /** ours = our wireless session, cable = a stock CarPlay session */
+    void tick(boolean ours, boolean cable, long now, AslHmiSink.Log l) {
+        boolean w = cable && !ours;
+        if (w != this.wired) {
+            this.step(null, false, now, l);         // never carry one session's directions into the other
+            this.wired = w;
+        }
+        this.step(ours ? RouteFeed.read(RouteFeed.PATH) : w ? RouteFeed.read(RouteFeed.WIRED) : null, ours || w, now, l);
+        if (!w || this.shown == null) {
+            this.held = 0;
+        } else if (this.held++ < 10 || this.held % 5 == 0) {
+            this.out.hold();
+        }
     }
 
     void step(RouteFeed.Route r, boolean enabled, long now, AslHmiSink.Log l) {
@@ -202,6 +220,14 @@ final class ClusterNav {
                     ASLNavBAPAPI api = ASLNavBAPFactory.getNavBAPApi();
                     api.updateBapTurnToInfo("", "");
                     api.updateBapDistanceToNextManeuver(0, 0, false, 0);
+                }
+            });
+        }
+
+        public void hold() {
+            this.run(new Runnable() {
+                public void run() {
+                    NavHandover.get().holdStockText();
                 }
             });
         }

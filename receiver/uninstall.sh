@@ -91,6 +91,16 @@ fi
 # a dead overlay would show up here as a differing file; the stock file itself was never modified
 [ -f "$STOCK" ] && { grep -q '^\[WiFi\]' "$STOCK" 2>/dev/null && log "WARNING: $STOCK still shows [WiFi] (overlay not removed?)" || log "stock $STOCK back ($(wc -c < "$STOCK" 2>/dev/null) bytes, no [WiFi])"; }
 
+# D-101: directions over the cable: the stock mm-ipod is found again (from the next plug-in)
+[ -f "$SHMEM/wcar_rgw.log" ] && cp "$SHMEM/wcar_rgw.log" "$W2/wcar_rgw.log" 2>/dev/null
+if grep -q libwirednav "$ESOBIN/apps/mm-ipod" 2>/dev/null; then
+  "$W2/pmlink" del "$ESOBIN/apps/mm-ipod" >> "$LOG" 2>&1
+  if grep -q libwirednav "$ESOBIN/apps/mm-ipod" 2>/dev/null; then
+    : > "$SHMEM/wcar_rgw.off"; log "wirednav: link still visible - switched off by its marker instead"
+  else log "wirednav: link removed, the next plug-in is stock"; fi
+fi
+rm -f "$SHMEM/wcar_rgw.txt" "$SHMEM/wcar_rgw.txt.tmp"
+
 BTIAP_RESTART=0
 if [ -f "$SHMEM/btiap.active" ] || [ -d "$ESOBIN/PhoneCustomer" ] || [ -e "$ESOBIN/PhoneCustomer/btstack" ]; then
   [ -f "$SHMEM/btiap.log" ] && cp "$SHMEM/btiap.log" "$W2/btiap.log" 2>/dev/null
@@ -112,6 +122,7 @@ fi
 # D-078 privacy: the stock driver log carries the car's position in wired sessions - never copied in clear
 [ -f /dev/shmem/iap2.log ] && sed -e 's/NMEASentence.*/NMEASentence: <position redacted>/' \
   -e 's/[$]G[A-Z][A-Z][A-Z][A-Z],.*/<NMEA redacted>/' -e 's/[$]PA[A-Z][A-Z][A-Z],.*/<NMEA redacted>/' \
+  -e 's/^ *[0-9A-F][0-9A-F]\( [0-9A-F][0-9A-F]\)*)* *$/<bytes redacted>/' \
   /dev/shmem/iap2.log > "$W2/iap2.log" 2>/dev/null
 if [ "$BTIAP_RESTART" = 1 ]; then
   sleep 10

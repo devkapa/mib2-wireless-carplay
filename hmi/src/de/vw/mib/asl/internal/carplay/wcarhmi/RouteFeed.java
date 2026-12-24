@@ -6,6 +6,8 @@ package de.vw.mib.asl.internal.carplay.wcarhmi;
  */
 final class RouteFeed {
     static String PATH = "/dev/shmem/wcar_rg.txt";
+    /** D-101: the same format from libwirednav.so inside the stock mm-ipod (CarPlay over the cable) */
+    static String WIRED = "/dev/shmem/wcar_rgw.txt";
 
     static final class Man {
         int idx = -1, type = -1, side = -1, angle = ManeuverMap.NO_ANGLE, dist = -1;
@@ -32,8 +34,8 @@ final class RouteFeed {
     private RouteFeed() {
     }
 
-    static Route read() {
-        return parse(WcarHmiBridge.readUpTo(PATH, 4096));
+    static Route read(String path) {
+        return parse(WcarHmiBridge.readUpTo(path, 4096));
     }
 
     /** null when absent or incomplete (no version= last line) */

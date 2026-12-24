@@ -64,6 +64,16 @@ public final class StockGate implements Gate {
         }
     }
 
+    /** D-101: the stock CarPlay session over the cable is up (2910018 = 2 and not written by us) */
+    static boolean stockCarPlay() {
+        try {
+            return !ownCarPlay
+                    && APIFactory.getAPIFactory().getSmartphoneIntegrationService().getSmarphoneIntegrationActiveConnectionType() == 2;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** True while the App-Connect (SmartPhoneIntegration) context is the active HMI context. Fails closed. */
     public boolean smiContextActive() {
         try {
