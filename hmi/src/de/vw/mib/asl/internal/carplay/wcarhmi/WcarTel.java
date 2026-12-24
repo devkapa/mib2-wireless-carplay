@@ -35,13 +35,16 @@ public final class WcarTel {
 
     static final class Recent {
         int type;                                   // 1 incoming, 2 outgoing, 3 missed
+        long when;                                  // seconds since 1970, 0 unknown
         String number = "", name = "";
     }
 
     static final class Snap {
         boolean live;
+        int battery = -1, charging = -1;            // percent; 0 no, 1 charging, 2 charged
         Call[] calls = new Call[0];
         Recent[] recents = new Recent[0];
+        Recent[] favourites = new Recent[0];
     }
 
     private static volatile boolean ours;
@@ -49,6 +52,9 @@ public final class WcarTel {
     private static String lastRecents = "";
     private static boolean listsOurs;
     private static int seq;
+    private static long missedAfter = -1;           // the newest call the driver knows of; -1 = no list seen this session
+    private static final Runnable[] stages = new Runnable[64];   // the live cluster functions of ours, by function id
+    private static String told43 = "", told45 = "", told60 = "";
 
     private WcarTel() {
     }
@@ -56,6 +62,7 @@ public final class WcarTel {
     static void off() {
         ours = false;
         snap = new Snap();
+        missedAfter = -1;
     }
 
     /** poller, once per second */
@@ -73,6 +80,9 @@ public final class WcarTel {
         Snap s = parse(WcarHmiBridge.readUpTo(PATH, 8192));
         if (s != null) {
             snap = s;
+            if (s.live && s.recents.length > 0 && missedAfter < 0) {
+                missedAfter = newest(s.recents);    // calls missed before the drive are no news
+            }
             String k = key(s.recents);
             if (s.live && !k.equals(lastRecents)) {
                 lastRecents = k;
@@ -82,6 +92,90 @@ public final class WcarTel {
             }
         }
         ours = true;
+        told43 = tell(43, told43, battery() + (batteryLow() ? "!" : ""));
+        told45 = tell(45, told45, "" + missed());
+        told60 = tell(60, told60, key(favouriteRows()));
+    }
+
+    /** a cluster function of ours wants to hear of changes; taking down an old one leaves its successor alone */
+    public static void stage(int fct, Runnable r, boolean on) {
+        if (on) {
+            stages[fct] = r;
+        } else if (stages[fct] == r) {
+            stages[fct] = null;
+        }
+    }
+
+    static boolean staged(int fct) {
+        return stages[fct] != null;
+    }
+
+    private static String tell(final int fct, String before, String now) {
+        final Runnable r = stages[fct];
+        ThreadSwitchingTarget ts = ServiceManager.aslThreadSwitch;
+        if (r != null && ts != null && !now.equals(before)) {
+            ts.enqueue(new Runnable() {
+                public void run() {
+                    try {
+                        r.run();
+                    } catch (Throwable t) {
+                        WcarHmiBridge.log("tel: function " + fct + " " + t);
+                    }
+                }
+            });
+        }
+        return now;
+    }
+
+    /** the five steps the car's own function sends, 254 = the phone did not say */
+    public static int battery() {
+        int b = snap.battery;
+        return b < 0 || b > 100 ? 254 : b < 20 ? 19 : b < 40 ? 39 : b < 60 ? 59 : b < 80 ? 79 : 100;
+    }
+
+    public static boolean batteryLow() {
+        Snap s = snap;
+        return s.battery >= 0 && s.battery <= 10 && s.charging <= 0;
+    }
+
+    /** calls missed since this session began or since the driver cleared the notice */
+    public static int missed() {
+        Recent[] r = snap.recents;
+        int n = 0;
+        for (int i = 0; missedAfter >= 0 && i < r.length; i++) {
+            if (r[i].type == 3 && r[i].when > missedAfter) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    public static void missedSeen() {
+        if (missedAfter >= 0) {
+            missedAfter = Math.max(missedAfter, newest(snap.recents));
+        }
+    }
+
+    private static long newest(Recent[] r) {
+        long t = 0;
+        for (int i = 0; i < r.length; i++) {
+            t = Math.max(t, r[i].when);
+        }
+        return t;
+    }
+
+    private static Recent[] favouriteRows() {
+        return snap.favourites;
+    }
+
+    /** {name, number} per favourite */
+    public static String[][] favourites() {
+        Recent[] f = snap.favourites;
+        String[][] a = new String[f.length][];
+        for (int i = 0; i < f.length; i++) {
+            a[i] = new String[]{f[i].name, f[i].number};
+        }
+        return a;
     }
 
     /** the cluster's phone functions are ours (asked when the car builds them) */
@@ -155,7 +249,8 @@ public final class WcarTel {
         Snap s = new Snap();
         Call[] c = new Call[8];
         Recent[] r = new Recent[32];
-        int nc = 0, nr = 0;
+        Recent[] f = new Recent[16];
+        int nc = 0, nr = 0, nf = 0;
         boolean complete = false;
         int pos = 0;
         while (pos < text.length()) {
@@ -183,11 +278,23 @@ public final class WcarTel {
             } else if (line.startsWith("rec=") && nr < r.length) {
                 Recent x = new Recent();
                 x.type = num(field(line, 4, 0));
+                x.when = big(field(line, 4, 1));
                 x.number = field(line, 4, 2);
                 x.name = field(line, 4, 3);
                 if (x.number.length() > 0) {
                     r[nr++] = x;
                 }
+            } else if (line.startsWith("fav=") && nf < f.length) {
+                Recent x = new Recent();
+                x.number = field(line, 4, 0);
+                x.name = field(line, 4, 1);
+                if (clean(x.number) != null) {      // an e-mail address (FaceTime) cannot be dialled
+                    f[nf++] = x;
+                }
+            } else if (line.startsWith("battery=")) {
+                s.battery = line.equals("battery=-1") ? -1 : num(line.substring(8));
+            } else if (line.startsWith("charging=")) {
+                s.charging = line.equals("charging=-1") ? -1 : num(line.substring(9));
             }
         }
         if (!complete) {
@@ -197,6 +304,8 @@ public final class WcarTel {
         System.arraycopy(c, 0, s.calls, 0, nc);
         s.recents = new Recent[nr];
         System.arraycopy(r, 0, s.recents, 0, nr);
+        s.favourites = new Recent[nf];
+        System.arraycopy(f, 0, s.favourites, 0, nf);
         return s;
     }
 
@@ -210,6 +319,14 @@ public final class WcarTel {
         }
         int e = line.indexOf('\t', p);
         return e < 0 ? line.substring(p) : line.substring(p, e);
+    }
+
+    private static long big(String v) {
+        try {
+            return Long.parseLong(v);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     private static int num(String v) {

@@ -15,12 +15,12 @@
 enum {
     M_START_IDENT = 0x1D00, M_IDENT = 0x1D01, M_IDENT_OK = 0x1D02, M_IDENT_REJ = 0x1D03,
     M_AUTH_REQ_CERT = 0xAA00, M_AUTH_CERT = 0xAA01, M_AUTH_REQ_CHAL = 0xAA02, M_AUTH_RESP = 0xAA03,
-    M_AUTH_FAIL = 0xAA04, M_AUTH_OK = 0xAA05, M_START_POWER = 0xAE00,
+    M_AUTH_FAIL = 0xAA04, M_AUTH_OK = 0xAA05, M_START_POWER = 0xAE00, M_POWER_UPDATE = 0xAE01,
     M_WIFI_REQ = 0x5702, M_WIFI_INFO = 0x5703,
     M_LANG = 0x4E0A, M_TIME = 0x4E0B, M_WCP_UPDATE = 0x4E0D, M_DEV_TRANSPORT = 0x4E0E,
     M_CP_AVAIL = 0x4300, M_CP_START = 0x4301,
     M_NP_START = 0x5000, M_NP_UPDATE = 0x5001, M_NP_STOP = 0x5002,
-    M_RG_START = 0x5200, M_RG_UPDATE = 0x5201, M_RG_MAN = 0x5202, M_RG_STOP = 0x5203,
+    M_RG_START = 0x5200, M_RG_UPDATE = 0x5201, M_RG_MAN = 0x5202, M_RG_STOP = 0x5203, M_RG_LANES = 0x5204,
     M_LOC_START = 0xFFFA, M_LOC_INFO = 0xFFFB, M_LOC_STOP = 0xFFFC,
     M_COMM_START = 0x4157, M_COMM_UPDATE = 0x4158, M_COMM_STOP = 0x4159,  /* D-090 (stock dio_manager.json ids) */
     M_CALL_START = 0x4154, M_CALL_UPDATE = 0x4155, M_CALL_STOP = 0x4156,  /* D-097 */
@@ -39,7 +39,8 @@ enum {
 #define EXCL_NP      16   /* D-073 5000/5002 + 5001 Now Playing */
 #define EXCL_RG      32   /* D-079 RouteGuidanceDisplayComponent (30) + 5200/5201/5202/5203: shed before NP */
 #define EXCL_COMM    64   /* D-090 4157/4159 + 4158 communications */
-#define EXCL_TEL    128   /* D-097 call state, call control, recents: the newest, shed first on the tunnel */
+#define EXCL_TEL    128   /* D-097 call state, call control, recents: shed before everything older on the tunnel */
+#define EXCL_RGX    256   /* D-100 lanes + exit numbers: the newest, shed first; plain route guidance stays */
 
 static void ev(iap2_acc *a, int e, const char *t) { if (a->ops.event) a->ops.event(a->ops.user, e, t); }
 static void lg(iap2_acc *a, const char *t) { if (a->ops.log) a->ops.log(a->ops.user, t); }
@@ -78,6 +79,7 @@ int iap2_build_ident(const iap2_acc *a, uint8_t *out, size_t cap)
     int rg = c->route_guidance && !(a->ident_excluded & EXCL_RG);
     int comm = c->communications && !(a->ident_excluded & EXCL_COMM);
     int tel = c->telephony && !(a->ident_excluded & EXCL_TEL);
+    int rgx = rg && c->rg_extra && !(a->ident_excluded & EXCL_RGX);
 
     {   /* messages the accessory sends (it may only send what it declares) */
         uint16_t s[24];
@@ -107,6 +109,7 @@ int iap2_build_ident(const iap2_acc *a, uint8_t *out, size_t cap)
         r[k++] = M_WCP_UPDATE; r[k++] = M_DEV_TRANSPORT; r[k++] = M_WIFI_REQ;
         if (np) r[k++] = M_NP_UPDATE;
         if (rg) { r[k++] = M_RG_UPDATE; r[k++] = M_RG_MAN; }
+        if (rgx) r[k++] = M_RG_LANES;
         if (comm) r[k++] = M_COMM_UPDATE;
         if (tel) { r[k++] = M_CALL_UPDATE; r[k++] = M_LIST_UPDATE; }
         if (loc) { r[k++] = 0xFFFA; r[k++] = 0xFFFC; }
@@ -154,6 +157,10 @@ int iap2_build_ident(const iap2_acc *a, uint8_t *out, size_t cap)
         csm_u16(&w, 4, 128);             /* MaxAfterManeuverRoadNameLength */
         csm_u16(&w, 5, 128);             /* MaxManeuverDescriptionLength */
         csm_u16(&w, 6, 0);               /* MaxGuidanceManeuverStorageCapacity */
+        if (rgx) {
+            csm_u16(&w, 7, 64);          /* MaxLaneGuidanceDescriptionLength */
+            csm_u16(&w, 8, IAP2_LANE_SETS);   /* MaxLaneGuidanceStorageCapacity */
+        }
         csm_group_end(&w, g);
     }
     g = csm_group_begin(&w, 24);         /* WirelessCarPlayTransportComponent */
@@ -378,7 +385,11 @@ static void send_tel_subscription(iap2_acc *a)
     csm_group_end(&w, g);
     csm_u16(&w, 3, IAP2_TEL_RECENTS);
     csm_u8(&w, 4, 0);                                  /* do not combine repeated calls */
-    if (send_csm(a, &w) == 0) lg(a, "4154 + 4170 sent (call state, 12 recents)");
+    g = csm_group_begin(&w, 6);                        /* D-100 FavoritesListProperties: index, number, name */
+    csm_flag(&w, 0); csm_flag(&w, 1); csm_flag(&w, 2);
+    csm_group_end(&w, g);
+    csm_u16(&w, 8, IAP2_TEL_FAVS);
+    if (send_csm(a, &w) == 0) lg(a, "4154 + 4170 sent (call state, 12 recents, 8 favourites)");
 }
 
 static void tel_publish(iap2_acc *a)
@@ -426,17 +437,28 @@ static void on_list_update(iap2_acc *a, const csm_msg *m)
         for (i = a->tel.nrec; i < IAP2_TEL_RECENTS; i++) memset(&a->tel.rec[i], 0, sizeof a->tel.rec[i]);
         touched = 1;
     }
+    if (csm_find(m->params, m->plen, 7, &c) == 0) {    /* D-100 FavoritesListCount */
+        int64_t v = rg_int(&c);
+        for (i = v < 0 ? 0 : v > IAP2_TEL_FAVS ? IAP2_TEL_FAVS : (int)v; i < IAP2_TEL_FAVS; i++)
+            memset(&a->tel.fav[i], 0, sizeof a->tel.fav[i]);
+        touched = 1;
+    }
     while ((p = csm_next(p, end, &e)) != 0) {
         iap2_recent r;
         int64_t idx;
-        if (e.id != 1) continue;
+        if (e.id != 1 && e.id != 6) continue;
         if (csm_find(e.val, e.len, 0, &c) != 0) continue;
         idx = rg_int(&c);
-        if (idx < 0 || idx >= IAP2_TEL_RECENTS) continue;
+        if (idx < 0 || idx >= (e.id == 1 ? IAP2_TEL_RECENTS : IAP2_TEL_FAVS)) continue;
         memset(&r, 0, sizeof r);
         r.used = 1;
         if (csm_find(e.val, e.len, 1, &c) == 0) np_str(r.num, sizeof r.num, &c);
         if (csm_find(e.val, e.len, 2, &c) == 0) np_str(r.name, sizeof r.name, &c);
+        if (e.id == 6) {
+            a->tel.fav[idx] = r;
+            touched = 1;
+            continue;
+        }
         if (csm_find(e.val, e.len, 6, &c) == 0 && c.len) r.type = c.val[0];
         if (csm_find(e.val, e.len, 7, &c) == 0) r.when = rg_int(&c);
         a->tel.rec[idx] = r;
@@ -445,11 +467,26 @@ static void on_list_update(iap2_acc *a, const csm_msg *m)
     if (touched) tel_publish(a);
 }
 
+/* D-100: the phone's battery (asked for with AE00 since the first trials). Kept until the phone's first call/list answer:
+ * a battery level alone must not make the cluster think the phone takes calls. */
+static void on_power_update(iap2_acc *a, const csm_msg *m)
+{
+    csm_param c;
+    int lvl = a->tel.battery, st = a->tel.charging;
+    if (csm_find(m->params, m->plen, 6, &c) == 0) { int64_t v = rg_int(&c); if (v >= 0 && v <= 100) lvl = (int)v; }
+    if (csm_find(m->params, m->plen, 5, &c) == 0 && c.len) st = c.val[0];
+    if (lvl == a->tel.battery && st == a->tel.charging) return;
+    if (a->tel.battery < 0 && lvl >= 0) lg(a, "AE01 the phone's battery level received");
+    a->tel.battery = lvl;
+    a->tel.charging = st;
+    if (a->tel.updates && a->ops.telephony) a->ops.telephony(a->ops.user, &a->tel);
+}
+
 static void tel_clear(iap2_acc *a)
 {
     int had = a->tel.updates != 0;
     memset(&a->tel, 0, sizeof a->tel);
-    a->tel.nrec = -1;
+    a->tel.nrec = a->tel.battery = a->tel.charging = -1;
     if (had && a->ops.telephony) a->ops.telephony(a->ops.user, &a->tel);
 }
 
@@ -495,6 +532,7 @@ static void send_rg_subscription(iap2_acc *a)
     csm_u16(&w, 0, RG_COMP_ID);
     csm_flag(&w, 1);
     csm_flag(&w, 2);
+    if (a->cfg.rg_extra && !(a->ident_excluded & EXCL_RGX)) csm_flag(&w, 3);   /* D-100 exit numbers */
     if (send_csm(a, &w) == 0) lg(a, "5200 StartRouteGuidanceUpdate sent (any CarPlay navigation app; source name + support asked for)");
 }
 
@@ -507,6 +545,14 @@ static int64_t rg_int(const csm_param *p)
     return (int64_t)v;
 }
 
+static void rg_forget_lanes(iap2_rg *r)
+{
+    int i;
+    memset(r->lanes, 0, sizeof r->lanes);
+    for (i = 0; i < IAP2_LANE_SETS; i++) r->lanes[i].idx = -1;
+    r->lane_sel = r->lane_show = -1;
+}
+
 static void rg_clear(iap2_acc *a)
 {
     int had = a->rg.updates != 0, i;
@@ -515,6 +561,7 @@ static void rg_clear(iap2_acc *a)
     a->rg.dist_m = a->rg.man_dist_m = a->rg.tleft_s = a->rg.eta = -1;
     a->rg.dist_unit = a->rg.man_dist_unit = -1;
     for (i = 0; i < IAP2_RG_MAN; i++) a->rg.man[i].idx = -1;
+    rg_forget_lanes(&a->rg);
     if (had && a->ops.route_guidance) a->ops.route_guidance(a->ops.user, &a->rg);
 }
 
@@ -528,11 +575,22 @@ static void on_rg_update(iap2_acc *a, const csm_msg *m)
         if (r->app[0] && (strlen(app) != strlen(r->app) || memcmp(app, r->app, strlen(app)) != 0)) {   /* another app: indices start over */
             int i;
             for (i = 0; i < IAP2_RG_MAN; i++) r->man[i].idx = -1;
+            rg_forget_lanes(r);
         }
         memcpy(r->app, app, sizeof r->app);
     }
     if (csm_find(m->params, m->plen, 20, &c) == 0) r->app_supp = c.len ? c.val[0] : 1;
-    if (csm_find(m->params, m->plen, 1, &c) == 0 && c.len) r->state = c.val[0];
+    if (csm_find(m->params, m->plen, 1, &c) == 0 && c.len) {
+        int was = r->state;
+        r->state = c.val[0];
+        if ((r->state == 0 || r->state == 2) && was != r->state && was != 0 && was != 2) {
+            int i;                       /* D-100: the route is over; the next one may use the same indices again */
+            for (i = 0; i < IAP2_RG_MAN; i++) r->man[i].idx = -1;
+            rg_forget_lanes(r);
+            r->cur = -1;
+            r->man_dist_m = -1;
+        }
+    }
     if (csm_find(m->params, m->plen, 2, &c) == 0 && c.len) r->mstate = c.val[0];
     if (csm_find(m->params, m->plen, 3, &c) == 0) np_str(r->road, sizeof r->road, &c);
     if (csm_find(m->params, m->plen, 4, &c) == 0) np_str(r->dest, sizeof r->dest, &c);
@@ -545,6 +603,8 @@ static void on_rg_update(iap2_acc *a, const csm_msg *m)
     if (csm_find(m->params, m->plen, 13, &c) == 0) r->cur = c.len >= 2 ? (c.val[0] << 8) | c.val[1] : -1;
     if (csm_find(m->params, m->plen, 14, &c) == 0) r->count = (int)rg_int(&c);
     if (csm_find(m->params, m->plen, 15, &c) == 0 && c.len) r->visible = c.val[0];
+    if (csm_find(m->params, m->plen, 16, &c) == 0) r->lane_sel = c.len == 2 ? (c.val[0] << 8) | c.val[1] : -1;
+    if (csm_find(m->params, m->plen, 18, &c) == 0 && c.len) r->lane_show = c.val[0] != 0;
     r->updates++;
     if (a->ops.route_guidance) a->ops.route_guidance(a->ops.user, r);
 }
@@ -578,6 +638,52 @@ static void on_rg_maneuver(iap2_acc *a, const csm_msg *m)
     if (csm_find(m->params, m->plen, 8, &c) == 0 && c.len) x->side = c.val[0];
     if (csm_find(m->params, m->plen, 9, &c) == 0 && c.len) x->junction = c.val[0];
     if (csm_find(m->params, m->plen, 11, &c) == 0 && c.len >= 2) x->exit_angle = (int16_t)((c.val[0] << 8) | c.val[1]);
+    if (csm_find(m->params, m->plen, 13, &c) == 0) np_str(x->exit, sizeof x->exit, &c);
+    r->updates++;
+    if (a->ops.route_guidance) a->ops.route_guidance(a->ops.user, r);
+}
+
+/* D-100: one set of lanes under its index; an empty message clears them all. A set we cannot read whole is not kept. */
+static void on_rg_lanes(iap2_acc *a, const csm_msg *m)
+{
+    const uint8_t *p = m->params, *end = m->params + m->plen;
+    iap2_rg *r = &a->rg;
+    iap2_lane_set s, *slot = 0;
+    csm_param e, c;
+    int i, ok = 1;
+    memset(&s, 0, sizeof s);
+    if (csm_find(m->params, m->plen, 1, &c) != 0 || c.len != 2) {
+        if (m->plen) return;
+        for (i = 0; i < IAP2_LANE_SETS; i++) r->lanes[i].idx = -1;
+        goto out;
+    }
+    s.idx = (c.val[0] << 8) | c.val[1];
+    while ((p = csm_next(p, end, &e)) != 0) {
+        const uint8_t *q = e.val, *qe = e.val + e.len;
+        iap2_lane *l;
+        if (e.id != 2) continue;
+        if (s.n == IAP2_LANES) { ok = 0; break; }
+        l = &s.lane[s.n++];
+        l->pos = -1;
+        l->hl = IAP2_RG_NOANGLE;
+        while ((q = csm_next(q, qe, &c)) != 0) {
+            int v = c.len >= 2 ? (int16_t)((c.val[0] << 8) | c.val[1]) : 0;
+            if (c.id == 0 && c.len == 2) l->pos = v & 0xffff;
+            else if (c.id == 1 && c.len) l->status = c.val[0];
+            else if (c.id == 2 && c.len == 2 && l->nang < IAP2_LANE_ANG) l->ang[l->nang++] = v;
+            else if (c.id == 3 && c.len == 2) l->hl = v;
+        }
+        if (l->pos < 0) { ok = 0; break; }
+    }
+    for (i = 0; i < IAP2_LANE_SETS; i++) if (r->lanes[i].idx == s.idx) slot = &r->lanes[i];
+    for (i = 0; !slot && i < IAP2_LANE_SETS; i++) if (r->lanes[i].idx < 0) slot = &r->lanes[i];
+    if (!slot)                                          /* full: the oldest set that is not on the screen */
+        for (i = 0; i < IAP2_LANE_SETS; i++)
+            if (r->lanes[i].idx != r->lane_sel && (!slot || r->lanes[i].age < slot->age)) slot = &r->lanes[i];
+    s.age = ++r->lane_age;
+    if (!ok) s.n = 0;
+    *slot = s;
+out:
     r->updates++;
     if (a->ops.route_guidance) a->ops.route_guidance(a->ops.user, r);
 }
@@ -742,22 +848,27 @@ static void on_ident_rejected(iap2_acc *a, const csm_msg *m)
 {
     const uint8_t *p = m->params, *end = m->params + m->plen;
     csm_param c;
-    int fatal = 0, lists = 0;
+    int fatal = 0, lists = 0, shed = 0;
     char t[64] = "1D03 rejected ids:";
     size_t n = strlen(t);
     while ((p = csm_next(p, end, &c)) != 0) {
         if (n < sizeof(t) - 5) { t[n++] = ' '; t[n++] = (char)('0' + c.id / 10 % 10); t[n++] = (char)('0' + c.id % 10); t[n] = 0; }
         if (c.id == 22) a->ident_excluded |= EXCL_LOCATION;     /* optional component: drop it */
-        else if (c.id == 30) a->ident_excluded |= EXCL_RG;      /* D-079 optional component: drop it */
+        else if (c.id == 30) {           /* D-079 optional component: D-100 first without the lanes, then drop it */
+            if (a->cfg.rg_extra && !(a->ident_excluded & EXCL_RGX)) a->ident_excluded |= EXCL_RGX;
+            else a->ident_excluded |= EXCL_RG;
+            shed = 1;                    /* its messages leave the lists too: nothing else needs to go with it */
+        }
         else if (c.id == 6 || c.id == 7) lists = 1;            /* MessagesSent / MessagesReceived */
         else fatal = 1;
     }
     ev(a, IAP2_EV_IDENT_REJECTED, t);
-    if (lists && !fatal) {
+    if (lists && !fatal && !shed) {
         /* D-079: on the tunnel identification location and route guidance are the newest additions - shed them
          * first; the Bluetooth ladder (trial 14: 4E0A, then power + 4E0B) is unchanged. D-090: communications is newer
          * still - shed it before everything else */
-        if (a->cfg.telephony && !(a->ident_excluded & EXCL_TEL)) a->ident_excluded |= EXCL_TEL;   /* D-097 newest */
+        if (a->cfg.route_guidance && a->cfg.rg_extra && !(a->ident_excluded & (EXCL_RG | EXCL_RGX))) a->ident_excluded |= EXCL_RGX;   /* D-100 newest */
+        else if (a->cfg.telephony && !(a->ident_excluded & EXCL_TEL)) a->ident_excluded |= EXCL_TEL;   /* D-097 */
         else if (a->cfg.tunnel && a->cfg.communications && !(a->ident_excluded & EXCL_COMM)) a->ident_excluded |= EXCL_COMM;
         else if (a->cfg.tunnel && a->cfg.with_location && !(a->ident_excluded & EXCL_LOCATION)) a->ident_excluded |= EXCL_LOCATION;
         else if (a->cfg.tunnel && a->cfg.route_guidance && !(a->ident_excluded & EXCL_RG)) a->ident_excluded |= EXCL_RG;
@@ -766,7 +877,7 @@ static void on_ident_rejected(iap2_acc *a, const csm_msg *m)
         else if (!(a->ident_excluded & EXCL_POWER)) a->ident_excluded |= EXCL_POWER | EXCL_TIME;
         else { ev(a, IAP2_EV_ERROR, "identification rejected: message lists refused even at the core 5702/5703/4E0D/4E0E"); return; }
     }
-    if (fatal || ++a->ident_tries > (a->cfg.telephony ? 4 : 3)) { ev(a, IAP2_EV_ERROR, "identification rejected for a required field"); return; }
+    if (fatal || ++a->ident_tries > (a->cfg.telephony ? 4 : 3) + (a->cfg.rg_extra ? 1 : 0)) { ev(a, IAP2_EV_ERROR, "identification rejected for a required field"); return; }
     send_ident(a);
 }
 
@@ -816,6 +927,7 @@ static void on_dev_transport(iap2_acc *a, const csm_msg *m)
 }
 
 static int loc_declared(const iap2_acc *a) { return a->cfg.with_location && !(a->ident_excluded & EXCL_LOCATION); }
+static int rgx_declared(const iap2_acc *a) { return a->cfg.route_guidance && a->cfg.rg_extra && !(a->ident_excluded & (EXCL_RG | EXCL_RGX)); }
 static int rg_declared(const iap2_acc *a) { return a->cfg.route_guidance && !(a->ident_excluded & EXCL_RG); }
 
 static void on_msg(void *user, uint8_t sess, const uint8_t *pl, size_t n)
@@ -865,6 +977,8 @@ static void on_msg(void *user, uint8_t sess, const uint8_t *pl, size_t n)
         case M_NP_UPDATE: on_now_playing(a, &m); break;
         case M_RG_UPDATE: if (rg_declared(a)) on_rg_update(a, &m); break;
         case M_RG_MAN: if (rg_declared(a)) on_rg_maneuver(a, &m); break;
+        case M_RG_LANES: if (rgx_declared(a)) on_rg_lanes(a, &m); break;
+        case M_POWER_UPDATE: on_power_update(a, &m); break;
         case M_COMM_UPDATE: if (comm_declared(a)) on_comm_update(a, &m); break;
         case M_CALL_UPDATE: if (tel_declared(a)) on_call_update(a, &m); break;
         case M_LIST_UPDATE: if (tel_declared(a)) on_list_update(a, &m); break;
@@ -947,13 +1061,14 @@ void iap2_acc_init(iap2_acc *a, const iap2_acc_cfg *cfg, const iap2_acc_ops *ops
     a->wcp_status = -1;
     a->np.status = -1;
     a->comm.signal = a->comm.reg = a->comm.airplane = -1;   /* D-090 */
-    a->tel.nrec = -1;
+    a->tel.nrec = a->tel.battery = a->tel.charging = -1;
     {
         int i;
         a->rg.app_supp = a->rg.state = a->rg.mstate = a->rg.visible = a->rg.cur = a->rg.count = -1;
         a->rg.dist_m = a->rg.man_dist_m = a->rg.tleft_s = a->rg.eta = -1;
         a->rg.dist_unit = a->rg.man_dist_unit = -1;
         for (i = 0; i < IAP2_RG_MAN; i++) a->rg.man[i].idx = -1;
+        rg_forget_lanes(&a->rg);
     }
     a->now = now;
     memset(&lc, 0, sizeof(lc));

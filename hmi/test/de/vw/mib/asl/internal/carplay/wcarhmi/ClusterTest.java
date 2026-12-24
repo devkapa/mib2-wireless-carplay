@@ -85,6 +85,31 @@ public class ClusterTest {
         check(log.indexOf("High") < 0 && log.indexOf("Street") < 0, "no road name in the log");
         check(ClusterNav.bar(300) == 100 && ClusterNav.bar(150) == 50 && ClusterNav.bar(0) == 0 && ClusterNav.bar(301) == 0, "closing-in bar");
 
+        // D-100: lanes and exit numbers
+        String cap = "0,0,-32768,-90;1,0,-32768,0;2,2,90,0";          // the upstream Apple Maps capture
+        LaneRows.Row[] w = LaneRows.parse(cap);
+        check(w.length == 3 && w[0].direction == 64 && w[0].sides.equals("") && w[0].advice == 0 && w[1].direction == 0
+                && w[2].direction == 192 && w[2].sides.length() == 1 && w[2].sides.charAt(0) == 0 && w[2].advice == 2, "three lanes, the right one best");
+        w = LaneRows.parse("3,1,-32768,0/90/90;1,2,-32768,-45");
+        check(w.length == 2 && w[0].pos == 1 && w[0].direction == 32 && w[0].advice == 2 && w[1].direction == 255 && w[1].sides.length() == 2
+                && w[1].advice == 0, "lanes sorted left to right; two arrows and none marked: no advice");
+        String[] bad = {"", "x", "1", "1,2", "1,2,3", "0,0,0,0;0,0,0,0", "0,0,-32768,", "0,0,0,a", "0,1,0,;", ";;"};
+        boolean none2 = true;
+        for (int i = 0; i < bad.length; i++) none2 &= LaneRows.parse(bad[i]).length == 0;
+        check(none2, "unreadable lanes show nothing");
+        boolean sweep = true;
+        for (int an = -200; an <= 200; an++) { int d = LaneRows.direction(an); sweep &= an < -180 || an > 180 ? d == 255 : d >= 0 && d < 256 && d % 16 == 0; }
+        check(sweep, "every lane angle gives one of 16 directions");
+        Rec lo = new Rec();
+        ClusterNav ln = new ClusterNav(lo);
+        String lr = route(1, 850, 0, 23, 1, none, "M1", -1, -1);
+        String withLanes = lr.substring(0, lr.indexOf("road=")) + "lanes=" + cap + "\nm1_exit=12A\n" + lr.substring(lr.indexOf("road="));
+        ln.step(RouteFeed.parse(withLanes), true, 1000, l);
+        check(lo.last.exit.equals("12A") && lo.last.lanes.equals(cap) && lo.shows == 1 && log.indexOf("cnav: 3 lanes") > 0, "exit number and lanes reach the cluster");
+        ln.step(RouteFeed.parse(withLanes), true, 2000, l);
+        ln.step(RouteFeed.parse(lr), true, 3000, l);
+        check(lo.shows == 2 && lo.last.lanes.equals("") && lo.last.exit.equals(""), "lanes go when the phone hides them");
+
         // calls + recents
         String tel = "proto=1\nseq=4\nlive=1\nrecents=3\ncall=2\t1\tU-1\t0400000003\tBob\ncall=6\t1\tU-2\t1\t\n"
                 + "rec=3\t1700000000\t+61400000001\tAnn\nrec=2\t0\t0400000002\t\nrec=1\t0\t0400000004\tCy\n";
@@ -110,10 +135,36 @@ public class ClusterTest {
         check(WcarTel.dial("+61 400 000 001") && WcarHmiBridge.readSmall(WcarTel.REQ).indexOf("\nop=dial\nnum=+61400000001\nversion=1\n") > 0, "dial request");
         check(WcarHmiBridge.readSmall(WcarHmiBridge.RAMLOG).indexOf("61400") < 0, "no number in the log");
 
+        // D-100: battery, missed calls, favourites
+        WcarTel.off();                                          // a new session
+        String live = "proto=1\nseq=4\nlive=1\n", ver = "version=iap2btd-tel-1\n";
+        String old = "rec=3\t1000\t0400000001\tAnn\n";
+        int[][] steps = {{0, 19}, {19, 19}, {20, 39}, {59, 59}, {60, 79}, {80, 100}, {100, 100}, {-1, 254}, {101, 254}};
+        boolean lv = true;
+        for (int i = 0; i < steps.length; i++) {
+            WcarHmiBridge.writeSmall(WcarTel.PATH, live + old + "battery=" + steps[i][0] + "\ncharging=0\n" + ver);
+            WcarTel.tick(true, l);
+            lv &= WcarTel.battery() == steps[i][1] && WcarTel.batteryLow() == (steps[i][0] >= 0 && steps[i][0] <= 10);
+        }
+        check(lv, "battery in the car's five steps, low at 10 percent");
+        WcarHmiBridge.writeSmall(WcarTel.PATH, live + old + "battery=5\ncharging=1\n" + ver);
+        WcarTel.tick(true, l);
+        check(!WcarTel.batteryLow() && WcarTel.missed() == 0, "charging: no warning; a call missed before the drive is no news");
+        String favs = "";
+        for (int i = 0; i < 6; i++) favs += "fav=040000010" + i + "\tFav" + i + "\n";
+        WcarHmiBridge.writeSmall(WcarTel.PATH, live + "rec=3\t3000\t0400000002\t\nrec=1\t2500\t0400000003\t\nrec=3\t2000\t0400000004\t\n"
+                + old + favs + "fav=a@example.com\tMail\n" + ver);
+        WcarTel.tick(true, l);
+        check(WcarTel.missed() == 2 && WcarTel.favourites().length == 6 && WcarTel.favourites()[1][0].equals("Fav1")
+                && WcarTel.favourites()[1][1].equals("0400000101"), "two calls missed on the way; favourites, without the one that is no number");
+        stages();
+        check(log.indexOf("0400000") < 0 && WcarHmiBridge.readSmall(WcarHmiBridge.RAMLOG).indexOf("0400000") < 0, "no number in the log");
+
         // the factory: ours in a session, stock-identical outside one
         String F = "de.vw.mib.bap.mqbab2.telephone.functions.carplay.TelephoneBindingFactoryCarPlay";
         Object mine = Class.forName(F).newInstance();
-        String[] own = {"FSGSetup", "FSGOperationState", "MobileServiceSupport", "DialNumber", "HangupCall", "AcceptCall"};
+        String[] own = {"FSGSetup", "FSGOperationState", "MobileServiceSupport", "DialNumber", "HangupCall", "AcceptCall",
+                "MobileBatteryLevel", "MissedCallIndication", "FavoriteList"};
         for (int i = 0; i < own.length; i++) {
             Object st = mine.getClass().getMethod("createNew" + own[i] + "Stage", new Class[0]).invoke(mine, new Object[0]);
             check(st.getClass().getName().indexOf("WcarTelStages$") > 0, own[i] + " is ours in a session");
@@ -133,8 +184,100 @@ public class ClusterTest {
             if (x.equals(y)) same++; else diff += " " + ms[i].getName() + ": " + x + " / " + y;
         }
         check(diff.length() == 0 && same >= 40, "outside a session all " + same + " functions equal the stock factory" + diff);
+        presets(a);
         System.out.println((fails == 0 ? "ALL PASS" : fails + " FAILED") + " (cluster)");
         System.exit(fails == 0 ? 0 : 1);
+    }
+
+    static Object last;                                  // what the function sent to the cluster
+
+    static Object fake(final Class c) {
+        return java.lang.reflect.Proxy.newProxyInstance(ClusterTest.class.getClassLoader(), new Class[]{c}, new java.lang.reflect.InvocationHandler() {
+            public Object invoke(Object p, Method m, Object[] a) throws Throwable {
+                String n = m.getName();
+                if (n.equals("dequeueBAPEntity")) return ((Class) a[1]).newInstance();
+                if (n.equals("getPropertyListener") || n.equals("getArrayListener")) return fake(m.getReturnType());
+                if (a != null && a.length > 0) last = a[0];
+                return m.getReturnType() == Boolean.TYPE ? Boolean.TRUE : null;
+            }
+        });
+    }
+
+    static Object stage(String name) throws Exception {
+        java.lang.reflect.Constructor c = Class.forName("de.vw.mib.bap.mqbab2.telephone.functions.carplay.WcarTelStages$" + name).getDeclaredConstructor(new Class[0]);
+        c.setAccessible(true);
+        de.vw.mib.bap.mqbab2.common.api.stages.Function f = (de.vw.mib.bap.mqbab2.common.api.stages.Function) c.newInstance(new Object[0]);
+        f.setDelegate((de.vw.mib.bap.mqbab2.common.api.stages.BAPStageContext) fake(de.vw.mib.bap.mqbab2.common.api.stages.BAPStageContext.class));
+        return f;
+    }
+
+    /** the three new cluster functions against the car's own message classes */
+    static void stages() throws Exception {
+        de.vw.mib.bap.mqbab2.common.api.stages.BAPStage b = (de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) stage("Battery");
+        de.vw.mib.bap.mqbab2.generated.telephone.serializer.MobileBatteryLevel_Status bs =
+                (de.vw.mib.bap.mqbab2.generated.telephone.serializer.MobileBatteryLevel_Status) b.init(null);
+        check(bs.chargeLevel_Mobile1 == 254 && bs.chargeLevel_Mobile2 == 255 && b.getFunctionId() == bs.getFunctionId(), "battery function");
+        de.vw.mib.bap.functions.Property m = (de.vw.mib.bap.functions.Property) stage("Missed");
+        de.vw.mib.bap.mqbab2.generated.telephone.serializer.MissedCallIndication_Status ms =
+                (de.vw.mib.bap.mqbab2.generated.telephone.serializer.MissedCallIndication_Status) ((de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) m).init(null);
+        check(ms.missedCalls == 2 && ms.missedNumbers == 65535 && ((de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) m).getFunctionId() == ms.getFunctionId(), "missed call function: 2");
+        de.vw.mib.bap.mqbab2.generated.telephone.serializer.MissedCallIndication_SetGet q = new de.vw.mib.bap.mqbab2.generated.telephone.serializer.MissedCallIndication_SetGet();
+        q.missedCalls = 1;
+        m.setGetProperty(q, (de.vw.mib.bap.functions.PropertyListener) fake(de.vw.mib.bap.functions.PropertyListener.class));
+        check(WcarTel.missed() == 2 && last.equals(new Integer(65)), "a wrong request is refused");
+        q.missedCalls = 0;
+        q.missedNumbers = 0;
+        m.setGetProperty(q, (de.vw.mib.bap.functions.PropertyListener) fake(de.vw.mib.bap.functions.PropertyListener.class));
+        check(WcarTel.missed() == 0 && ((de.vw.mib.bap.mqbab2.generated.telephone.serializer.MissedCallIndication_Status) last).missedCalls == 0, "seen: the notice goes");
+        de.vw.mib.bap.functions.Array f = (de.vw.mib.bap.functions.Array) stage("Favourites");
+        Object ch = ((de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) f).init(null);
+        check(ch instanceof de.vw.mib.bap.mqbab2.generated.telephone.serializer.FavoriteList_ChangedArray && ((de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) f).getFunctionId() == 60, "favourites function");
+        de.vw.mib.bap.mqbab2.generated.telephone.serializer.FavoriteList_GetArray g = new de.vw.mib.bap.mqbab2.generated.telephone.serializer.FavoriteList_GetArray();
+        g.getArrayHeader().setRecordAddress(0);
+        g.getArrayHeader().mode.arrayPositionIsTransmitted = true;
+        g.getArrayHeader().start = 0;
+        g.getArrayHeader().elements = 4;
+        Method page = f.getClass().getDeclaredMethod("page", new Class[]{g.getClass()});
+        page.setAccessible(true);
+        de.vw.mib.bap.mqbab2.generated.telephone.serializer.FavoriteList_StatusArray sa =
+                (de.vw.mib.bap.mqbab2.generated.telephone.serializer.FavoriteList_StatusArray) page.invoke(f, new Object[]{g});
+        de.vw.mib.bap.mqbab2.generated.telephone.serializer.FavoriteList_Data d0 = sa == null || sa.getArrayData().size() == 0 ? null
+                : (de.vw.mib.bap.mqbab2.generated.telephone.serializer.FavoriteList_Data) sa.getArrayData().get(0);
+        check(d0 != null && sa.getArrayData().size() == 4 && d0.name.toString().equals("Fav0") && d0.telNumber.toString().equals("0400000100"),
+                "the cluster asks for the first page and gets four favourites" + (sa == null ? " (no answer)" : " (" + sa.getArrayData().size() + ")"));
+        ((de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) m).uninitialize();
+        de.vw.mib.bap.mqbab2.common.api.stages.BAPStage b2 = (de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) stage("Battery");
+        b2.init(null);
+        b.uninitialize();
+        boolean kept = WcarTel.staged(43);
+        b2.uninitialize();
+        check(kept && !WcarTel.staged(43) && !WcarTel.staged(45), "a new battery function outlives the old one's end");
+    }
+
+    static void presets(String[] a) throws Exception {
+        String P = "de.vw.mib.asl.internal.carplay.wcarhmi.PresetProbe";
+        File here = new File(ClusterTest.class.getProtectionDomain().getCodeSource().getLocation().getPath());
+        URL probe = here.toURI().toURL(), base = new File(a[1]).toURI().toURL();
+        Method stock = new URLClassLoader(new URL[]{probe, base}, ClusterTest.class.getClassLoader().getParent()).loadClass(P)
+                .getMethod("run", new Class[]{Integer.TYPE, Integer.TYPE});
+        String on = new File(a[0], "on").getPath(), off = new File(a[0], "nopresets").getPath();
+        WcarHmiBridge.ON = new String[]{on};
+        WcarHmiBridge.OFF = new String[0];
+        RadioKeys.NOPRESETS = new String[]{off};
+        new File(on).delete();
+        new File(off).delete();
+        boolean same = true;
+        String diff = "";
+        for (int c = 0; c < 7; c++) for (int s = -1; s < 4; s++) {
+            String x = (String) stock.invoke(null, new Object[]{new Integer(c), new Integer(s)}), y = PresetProbe.run(c, s);
+            if (!x.equals(y)) { same = false; if (diff.length() == 0) diff = "\n-- stock\n" + x + "-- ours\n" + y; }
+        }
+        check(same, "radio list function without wcarhmi.on = the stock one" + diff);
+        WcarHmiBridge.writeSmall(on, "1");
+        check(PresetProbe.run(1, 0).indexOf("init list=2") > 0 && PresetProbe.run(1, 1).indexOf("init list=1") > 0
+                && PresetProbe.run(2, 0).indexOf("init list=0") > 0 && PresetProbe.run(1, 7).indexOf("init list=0") > 0, "radio playing: presets or stations as set in the radio menu; other sources unchanged");
+        WcarHmiBridge.writeSmall(off, "1");
+        check(PresetProbe.run(1, 0).equals(stock.invoke(null, new Object[]{new Integer(1), new Integer(0)})), "wcarhmi.nopresets brings the stock answer back");
     }
 
     /** class + the values of the simple fields (function id, result code, result class) */

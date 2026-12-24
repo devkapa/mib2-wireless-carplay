@@ -10,6 +10,7 @@ typedef struct {
     chan *out;
     uint32_t *clock;
     int reject_location;        /* answer first 1D01 with 1D03 flagging param 22 */
+    int reject_rg;              /* D-100: answer the first N 1D01s with 1D03 flagging param 30 */
     int reject_lists;           /* answer the first N 1D01s with 1D03 flagging params 6 and 7,
                                  * byte-for-byte what the real phone sent in trial 14 */
     int send_4300;
@@ -80,6 +81,9 @@ static void p_msg(void *u, uint8_t sess, const uint8_t *d, size_t n)
         if (p->reject_location && p->ident_count == 1) {
             uint8_t f[4] = {0, 4, 0, 22};
             phone_send(p, 0x1D03, f, 4);
+        } else if (p->ident_count <= p->reject_rg) {
+            uint8_t f[8] = {0, 4, 0, 7, 0, 4, 0, 30};
+            phone_send(p, 0x1D03, f, 8);
         } else if (p->ident_count <= p->reject_lists) {
             uint8_t f[8] = {0, 4, 0, 6, 0, 4, 0, 7};
             phone_send(p, 0x1D03, f, 8);
@@ -789,6 +793,116 @@ out:
     free(C); free(P);
 }
 
+/* D-100: lanes, exit numbers, battery, favourites. reject 1 = the phone refuses the lists once, 2 = it refuses component
+ * 30 once, 3 = component 30 twice: the lanes go first, plain route guidance and the phone functions stay (3: guidance too) */
+static void run_extra(const char *name, int reject)
+{
+    uint32_t clock = 5000;
+    chan c2p, p2c;
+    car *C = (car *)calloc(1, sizeof(car));
+    phone *P = (phone *)calloc(1, sizeof(phone));
+    iap2_acc_cfg cfg; iap2_acc_ops ops; iap2_link_cfg lc;
+    csm_msg im; csm_param l6, l7, g30, c;
+    uint8_t b[600]; csm_w w; size_t g; int i, k, n;
+    printf("[%s]\n", name);
+    g_req = 0; memset(&g_tel, 0, sizeof g_tel); g_tel_calls = 0;
+    chan_init(&c2p, &clock); chan_init(&p2c, &clock);
+    C->out = &c2p; C->clock = &clock; C->ap_ready = 1;
+    memset(&cfg, 0, sizeof(cfg));
+    strcpy(cfg.name, "Test Car"); strcpy(cfg.model, "TESTMODEL"); strcpy(cfg.manufacturer, "TESTMFG");
+    strcpy(cfg.serial, "0001"); strcpy(cfg.fw, "1.0.0"); strcpy(cfg.hw, "1.0");
+    cfg.bt_mac[1] = 0x1A; strcpy(cfg.bt_comp_name, "blue"); cfg.wcp_comp_id = 1; strcpy(cfg.wcp_comp_name, TEST_SSID);
+    cfg.simplified_flow = 1; cfg.send_power_updates = 1; cfg.tunnel = 1; cfg.now_playing = 1;
+    cfg.route_guidance = 1; cfg.with_location = 1; cfg.communications = 1; cfg.telephony = 1; cfg.rg_extra = 1;
+    memset(&ops, 0, sizeof(ops));
+    ops.user = C; ops.tx = c_tx; ops.mfi_cert = c_cert; ops.mfi_sign = c_sign; ops.wifi_get = c_wifi; ops.start_get = c_start;
+    ops.event = c_event; ops.log = c_logf; ops.communications = c_comm; ops.telephony = c_tel; ops.tel_get = c_telget;
+    ops.route_guidance = c_rg;
+    iap2_acc_init(&C->a, &cfg, &ops, 1, clock);
+    P->out = &p2c; P->clock = &clock; P->reject_lists = reject == 1; P->reject_rg = reject >= 2 ? reject - 1 : 0;
+    P->send_4300 = 1; P->comm_reply = 1; P->nav_reply = 1;
+    memset(&lc, 0, sizeof(lc));
+    lc.initiator = 0; lc.init_seq = 0x77;
+    iap2_default_params(&lc.params);
+    lc.params.max_out = 0x7F; lc.params.retx_ms = 400; lc.params.ack_ms = 30; lc.params.max_ack = 1; lc.params.max_retx = 30;
+    lc.user = P; lc.tx = p_tx; lc.on_up = p_up; lc.on_msg = p_msg;
+    iap2_link_init(&P->l, &lc, clock);
+#define SPIN(k) for (i = 0; i < (k); i++) { clock += 5; chan_deliver(&c2p, p_rx, P); chan_deliver(&p2c, c_rx, C); \
+                                            iap2_acc_tick(&C->a, clock); iap2_link_tick(&P->l, clock); }
+#define SEND(id) do { n = csm_end(&w); phone_send(P, id, b + 6, (size_t)n - 6); SPIN(60) } while (0)
+    SPIN(1000)
+    CHECK(C->a.authed);
+    CHECK(csm_parse(P->ident, P->ident_n, &im) == 0 && csm_find(im.params, im.plen, 6, &l6) == 0 &&
+          csm_find(im.params, im.plen, 7, &l7) == 0);
+    CHECK(has_id(l6.val, l6.len, 0x415A) && has_id(l7.val, l7.len, 0x4171) && has_id(l7.val, l7.len, 0x4158));
+    CHECK(has_id(l7.val, l7.len, 0x5204) == (reject == 0));
+    CHECK(has_id(l7.val, l7.len, 0x5201) == (reject != 3) && P->got_5200 == (reject != 3));
+    CHECK((csm_find(im.params, im.plen, 30, &g30) == 0) == (reject != 3));
+    if (reject != 3) {
+        CHECK((csm_find(g30.val, g30.len, 7, &c) == 0) == (reject == 0) && (csm_find(g30.val, g30.len, 8, &c) == 0) == (reject == 0));
+        CHECK((csm_find(P->rg_req, P->rg_req_n, 3, &c) == 0) == (reject == 0));
+        CHECK(C->rg.state == 1 && C->rg.man[0].idx == 5);
+    }
+    {   /* the capture in the upstream spec: Apple Maps, three lanes, the third recommended, highlighted at 90 degrees */
+        static const uint8_t cap[] = {0,6,0,0,0,3, 0,6,0,1,0,0,
+            0,0x15,0,2, 0,6,0,0,0,0, 0,5,0,1,0, 0,6,0,2,0xff,0xa6, 0,0x15,0,2, 0,6,0,0,0,1, 0,5,0,1,0, 0,6,0,2,0,0,
+            0,0x1b,0,2, 0,6,0,0,0,2, 0,5,0,1,2, 0,6,0,2,0,0, 0,6,0,3,0,0x5a};
+        phone_send(P, 0x5204, cap, sizeof cap);
+        SPIN(60)
+    }
+    if (reject) {
+        CHECK(C->rg.lanes[0].n == 0 && !C->rg.lane_age);        /* not declared: not taken */
+        goto out;
+    }
+    {
+        const iap2_lane_set *s = &C->rg.lanes[0];
+        CHECK(s->idx == 0 && s->n == 3 && s->lane[0].pos == 0 && s->lane[0].nang == 1 && s->lane[0].ang[0] == -90 && s->lane[0].hl == IAP2_RG_NOANGLE);
+        CHECK(s->lane[2].status == 2 && s->lane[2].ang[0] == 0 && s->lane[2].hl == 90 && C->rg.lane_sel == -1);
+    }
+    csm_begin(&w, b, sizeof b, 0x5201); csm_u16(&w, 16, 0); csm_u8(&w, 18, 1); SEND(0x5201);
+    CHECK(C->rg.lane_sel == 0 && C->rg.lane_show == 1);
+    for (k = 1; k <= 12; k++) {                                /* more sets than fit: the one on the screen stays */
+        csm_begin(&w, b, sizeof b, 0x5204); csm_u16(&w, 1, (uint16_t)k);
+        g = csm_group_begin(&w, 2); csm_u16(&w, 0, 0); csm_u8(&w, 1, 1); csm_group_end(&w, g);
+        SEND(0x5204);
+    }
+    for (i = k = n = 0; i < IAP2_LANE_SETS; i++) { k |= C->rg.lanes[i].idx == 0 && C->rg.lanes[i].n == 3; n |= C->rg.lanes[i].idx == 12; }
+    CHECK(k && n);
+    csm_begin(&w, b, sizeof b, 0x5204); csm_u16(&w, 1, 0);     /* a set that is too big is shown as none, never cut */
+    for (k = 0; k <= IAP2_LANES; k++) { g = csm_group_begin(&w, 2); csm_u16(&w, 0, (uint16_t)k); csm_group_end(&w, g); }
+    SEND(0x5204);
+    for (i = k = 0; i < IAP2_LANE_SETS; i++) k |= C->rg.lanes[i].idx == 0 && C->rg.lanes[i].n == 0;
+    CHECK(k);
+    csm_begin(&w, b, sizeof b, 0x5202); csm_u16(&w, 1, 6); csm_u8(&w, 3, 23); csm_str(&w, 13, "12A"); SEND(0x5202);
+    CHECK(C->rg.man[1].idx == 6 && strcmp(C->rg.man[1].exit, "12A") == 0 && C->rg.man[0].exit[0] == 0);
+    csm_begin(&w, b, sizeof b, 0x5201); csm_u8(&w, 1, 2); SEND(0x5201);
+    CHECK(C->rg.state == 2 && C->rg.man[0].idx == -1 && C->rg.lanes[0].idx == -1 && C->rg.lane_show == -1 && C->rg.cur == -1);
+    /* battery: kept back until the phone's first list, then every change */
+    csm_begin(&w, b, sizeof b, 0xAE01); csm_u8(&w, 5, 0); csm_u16(&w, 6, 64); SEND(0xAE01);
+    CHECK(g_tel_calls == 0 && strstr(C->log, "unhandled msg 0xAE01") == 0);
+    csm_begin(&w, b, sizeof b, 0x4171);
+    csm_u16(&w, 2, 0); csm_u16(&w, 7, 2);
+    g = csm_group_begin(&w, 6); csm_u16(&w, 0, 0); csm_str(&w, 1, "0400000005"); csm_str(&w, 2, "Mum"); csm_group_end(&w, g);
+    g = csm_group_begin(&w, 6); csm_u16(&w, 0, 1); csm_str(&w, 2, "No number"); csm_group_end(&w, g);
+    g = csm_group_begin(&w, 6); csm_u16(&w, 0, 8); csm_str(&w, 1, "1"); csm_group_end(&w, g);          /* out of range */
+    SEND(0x4171);
+    CHECK(g_tel_calls == 1 && g_tel.battery == 64 && g_tel.charging == 0 && g_tel.nrec == 0);
+    CHECK(strcmp(g_tel.fav[0].num, "0400000005") == 0 && strcmp(g_tel.fav[0].name, "Mum") == 0 && g_tel.fav[1].used && !g_tel.fav[1].num[0]);
+    csm_begin(&w, b, sizeof b, 0xAE01); csm_u16(&w, 6, 63); SEND(0xAE01);
+    CHECK(g_tel_calls == 2 && g_tel.battery == 63 && g_tel.charging == 0);
+    csm_begin(&w, b, sizeof b, 0xAE01); csm_u16(&w, 6, 63); SEND(0xAE01);
+    csm_begin(&w, b, sizeof b, 0xAE01); csm_u16(&w, 6, 101); SEND(0xAE01);
+    CHECK(g_tel_calls == 2 && g_tel.battery == 63);
+    csm_begin(&w, b, sizeof b, 0x4171); csm_u16(&w, 7, 0); SEND(0x4171);
+    CHECK(!g_tel.fav[0].used && !g_tel.fav[1].used);
+    CHECK(strstr(C->log, "Mum") == 0 && strstr(C->log, "0400000005") == 0);
+out:
+#undef SEND
+#undef SPIN
+    chan_free(&c2p); chan_free(&p2c);
+    free(C); free(P);
+}
+
 static void dial_vectors(void)
 {
     CHECK(iap2_dial_ok("0400000001") && iap2_dial_ok("+61400000001") && iap2_dial_ok("*100#"));
@@ -827,6 +941,10 @@ int main(void)
     run_comm("communications shed first on a list refusal", 1);
     run_tel("telephony (tunnel: calls, recents, dial/accept/end)", 0);
     run_tel("telephony shed first on a list refusal", 1);
+    run_extra("lanes, exits, battery, favourites", 0);
+    run_extra("lanes shed first on a list refusal", 1);
+    run_extra("lanes shed first when component 30 is refused", 2);
+    run_extra("component 30 refused twice: no guidance, the rest stays", 3);
     dial_vectors();
     nmea_vectors();
     printf("\ntest_acc: %d checks, %d failed\n", g_checks, g_fails);

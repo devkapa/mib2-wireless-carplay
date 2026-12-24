@@ -14,7 +14,7 @@ import org.dsi.ifc.bluetooth.DSIBluetoothListener;
  * D-075: the car's Bluetooth through the stock DSIBluetooth service (the one the stock phone ASL drives).
  *
  * 1. drop A2DP - fallback for BtSpiMode. Trial 29: the ASI BluetoothSmartphoneIntegration proxy never left "unborn" in the
- * HMI process (no stock Java code uses it), so iOS kept the car's A2DP ("VW BT 1464") as its media route: music
+ * HMI process (no stock Java code uses it), so iOS kept the car's A2DP ("VW BT 0000") as its media route: music
  * played over Bluetooth only, and no CarPlay audio stream was ever set up. Calls and Siri over HFP worked.
  *
  * This drops only the phone's media link for the CarPlay phone through the same DSI call the stock phone ASL makes

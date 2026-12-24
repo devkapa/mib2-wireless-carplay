@@ -9,13 +9,13 @@ final class RouteFeed {
 
     static final class Man {
         int idx = -1, type = -1, side = -1, angle = ManeuverMap.NO_ANGLE, dist = -1;
-        String after = "";
+        String after = "", exit = "";
     }
 
     static final class Route {
         boolean live;
         int state = -1, dist = -1, manDist = -1, timeLeft = -1, cur = -1;
-        String road = "";
+        String road = "", lanes = "";
         final Man[] man = {new Man(), new Man(), new Man()};
 
         /** the phone reports 1 route set, 3 loading, 4 locating, 5 rerouting, 6 proceed to route; 0 none, 2 arrived */
@@ -72,6 +72,8 @@ final class RouteFeed {
                 r.cur = num(v);
             } else if (k.equals("road")) {
                 r.road = v.trim();
+            } else if (k.equals("lanes")) {
+                r.lanes = v.trim();
             } else if (k.equals("version")) {
                 complete = v.length() > 0;
             } else if (k.length() > 3 && k.charAt(0) == 'm' && k.charAt(2) == '_' && k.charAt(1) >= '1' && k.charAt(1) <= '3') {
@@ -89,6 +91,8 @@ final class RouteFeed {
                     m.dist = num(v);
                 } else if (f.equals("after")) {
                     m.after = v.trim();
+                } else if (f.equals("exit")) {
+                    m.exit = v.trim();
                 }
             }
         }

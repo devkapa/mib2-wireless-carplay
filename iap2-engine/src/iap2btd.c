@@ -576,7 +576,7 @@ static void btd_write_atomic(const char *path, const char *out, int n)
 void btd_rg_write(struct btd *b, const iap2_rg *rg)
 {
     if (!b->rg_path[0]) return;
-    static char out[2400];
+    static char out[3400];
     int live = rg && rg->updates;
     const iap2_rg_man *m[3] = {0, 0, 0};
     if (live) {   /* the current maneuver and the next two by index */
@@ -605,6 +605,22 @@ void btd_rg_write(struct btd *b, const iap2_rg *rg)
         n += snprintf(out + n, sizeof out - (size_t)n, "m%d_idx=%d\nm%d_type=%d\nm%d_side=%d\nm%d_junction=%d\nm%d_angle=%d\nm%d_dist_m=%lld\n",
                       k + 1, x ? x->idx : -1, k + 1, x ? x->type : -1, k + 1, x ? x->side : -1, k + 1, x ? x->junction : -1,
                       k + 1, x ? x->exit_angle : IAP2_RG_NOANGLE, k + 1, x ? (long long)x->dist_m : -1LL);
+    }
+    if (n > 0 && n < (int)sizeof out) {
+        /* D-100: the lanes to show now, "position,status,highlight,angle/angle;..." */
+        n += snprintf(out + n, sizeof out - (size_t)n, "lanes=");
+        for (int i = 0; live && rg->lane_show == 1 && rg->lane_sel >= 0 && i < IAP2_LANE_SETS; i++) {
+            const iap2_lane_set *s = &rg->lanes[i];
+            if (s->idx != rg->lane_sel) continue;
+            for (int k = 0; k < s->n && n < (int)sizeof out; k++) {
+                const iap2_lane *l = &s->lane[k];
+                n += snprintf(out + n, sizeof out - (size_t)n, "%s%d,%d,%d,", k ? ";" : "", l->pos, l->status, l->hl);
+                for (int j = 0; j < l->nang && n < (int)sizeof out; j++)
+                    n += snprintf(out + n, sizeof out - (size_t)n, "%s%d", j ? "/" : "", l->ang[j]);
+            }
+        }
+        if (n < (int)sizeof out)
+            n += snprintf(out + n, sizeof out - (size_t)n, "\nm1_exit=%s\n", m[0] ? m[0]->exit : "");
     }
     if (n > 0 && n < (int)sizeof out)
         n += snprintf(out + n, sizeof out - (size_t)n, "road=%s\ndest=%s\nm1_desc=%s\nm1_after=%s\nm2_after=%s\nversion=iap2btd-rg-1\n",
@@ -660,8 +676,8 @@ static void op_communications(void *user, const iap2_comm *c)
  * so no field can hold one). Phone numbers and names: this RAM file only, the log gets counts. */
 void btd_tel_write(struct btd *b, const iap2_tel *t)
 {
-    static char out[4096];
-    int live = t && t->updates, i, calls = 0, recs = 0;
+    static char out[6144];
+    int live = t && t->updates, i, calls = 0, recs = 0, favs = 0;
     if (!b->tel_path[0]) return;
     b->tel_seq++;
     int n = snprintf(out, sizeof out, "proto=1\nseq=%u\nlive=%d\nrecents=%d\n", b->tel_seq, live, live ? t->nrec : -1);
@@ -677,10 +693,18 @@ void btd_tel_write(struct btd *b, const iap2_tel *t)
         recs++;
         n += snprintf(out + n, sizeof out - (size_t)n, "rec=%d\t%lld\t%s\t%s\n", r->type, (long long)r->when, r->num, r->name);
     }
+    for (i = 0; live && i < IAP2_TEL_FAVS && n > 0 && n < (int)sizeof out; i++) {
+        const iap2_recent *r = &t->fav[i];
+        if (!r->used || !r->num[0]) continue;          /* D-100: some favourites carry no number to dial */
+        favs++;
+        n += snprintf(out + n, sizeof out - (size_t)n, "fav=%s\t%s\n", r->num, r->name);
+    }
+    if (live && n > 0 && n < (int)sizeof out)
+        n += snprintf(out + n, sizeof out - (size_t)n, "battery=%d\ncharging=%d\n", t->battery, t->charging);
     if (n > 0 && n < (int)sizeof out) n += snprintf(out + n, sizeof out - (size_t)n, "version=iap2btd-tel-1\n");
     if (n <= 0 || n >= (int)sizeof out) return;        /* never a truncated snapshot */
     if (b->tel_seq <= 20 || b->tel_seq % 50 == 0)
-        BLOG("tel: #%u %s calls=%d recents=%d\n", b->tel_seq, live ? "update" : "cleared", calls, recs);
+        BLOG("tel: #%u %s calls=%d recents=%d favourites=%d battery=%d\n", b->tel_seq, live ? "update" : "cleared", calls, recs, favs, live ? t->battery : -1);
     btd_write_atomic(b->tel_path, out, n);
 }
 
@@ -971,6 +995,7 @@ int iap2btd_run(struct btd *b, const char *bridge_path, int run_ms)
     cfg.route_guidance = b->tunnel && b->rg_path[0];       /* D-079: any CarPlay navigation app's guidance, tunnel only */
     cfg.communications = b->tunnel && b->comm_path[0];     /* D-090: carrier name + signal for the cluster, tunnel only */
 
+    cfg.rg_extra = cfg.route_guidance;                     /* D-100: lanes + exit numbers, shed before anything else */
     cfg.telephony = b->tunnel && b->tel_path[0];           /* D-097: calls, recents and dialling for the cluster, tunnel only */
 
     memset(&ops, 0, sizeof ops);

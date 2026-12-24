@@ -470,7 +470,7 @@ int main(void)
             0x02,0x0A, 0x04,
         };
         static uint8_t eir[BTIAP_EIR_LEN];
-        unsigned n = btiap_build_eir("VW BT 1464", 10, eir, sizeof eir);
+        unsigned n = btiap_build_eir("VW BT 0000", 10, eir, sizeof eir);
         CHECK(n == sizeof want);
         CHECK(memcmp(eir, want, sizeof want) == 0);
         int zpad = 1; for (unsigned i = sizeof want; i < BTIAP_EIR_LEN; i++) if (eir[i]) zpad = 0;
@@ -487,7 +487,7 @@ int main(void)
         CHECK(mock_hci_opcode == HCI_WRITE_SCAN_ENABLE && mock_hci_nparams == 1);
 
         static uint8_t eir[BTIAP_EIR_LEN];
-        unsigned n = btiap_build_eir("VW BT 1464", 10, eir, sizeof eir);
+        unsigned n = btiap_build_eir("VW BT 0000", 10, eir, sizeof eir);
         btiap_set_eir(eir);
         CHECK(bt[BT_HCI_PARAM_OFF] == 0);                      /* FEC octet */
         CHECK(memcmp(bt + BT_HCI_PARAM_OFF + 1, eir, BTIAP_EIR_LEN) == 0);  /* 240 EIR at bt+0x154 */

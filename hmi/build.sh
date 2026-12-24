@@ -99,11 +99,14 @@ added = sorted(set(H) - set(G))
 # D-069: plus the touch shadow DefaultCanvasController (its stock bytecode is asserted by check 2b)
 # D-097: the CarPlay telephone factory (ClusterTest compares it with the stock class) and its own stages
 SHADOW_D097 = "de/vw/mib/bap/mqbab2/telephone/functions/carplay/TelephoneBindingFactoryCarPlay.class"
+# D-100: the radio list preference (PresetProbe compares it with the stock class)
+SHADOW_D100 = "de/vw/mib/bap/mqbab2/audiosd/functions/PreferredList.class"
 SHADOW_D069 = "de/vw/mib/widgets/controller/DefaultCanvasController.class"
 def added_ok(a):
     return a.startswith("de/vw/mib/asl/internal/carplay/wcarhmi/") \
         or a.startswith("de/vw/mib/asl/internal/carplay/metalog/CarPlayMetaLog$") \
         or a == SHADOW_D069 \
+        or a == SHADOW_D100 \
         or a == SHADOW_D097 or a.startswith("de/vw/mib/bap/mqbab2/telephone/functions/carplay/WcarTelStages")
 if any(not added_ok(a) for a in added):
     sys.exit("new classes outside wcarhmi / CarPlayMetaLog inner: %s" % [a for a in added if not added_ok(a)])
@@ -149,7 +152,7 @@ print("   %d stock members bytecode-identical; added: %s" % (len(B), ", ".join(e
 EOF
 
 echo "== check 3: no API that compiles against base.jar but is absent on the J9 runtime"
-scan=$("$JDK/bin/javap" -c -p -classpath "$here/classes" $(cd "$here/classes" && find de/vw/mib/asl/internal/carplay/wcarhmi de/vw/mib/asl/internal/carplay/metalog de/vw/mib/widgets/controller de/vw/mib/bap/mqbab2/telephone -name '*.class' | sed 's/\.class$//; s,/,.,g') \
+scan=$("$JDK/bin/javap" -c -p -classpath "$here/classes" $(cd "$here/classes" && find de/vw/mib/asl/internal/carplay/wcarhmi de/vw/mib/asl/internal/carplay/metalog de/vw/mib/widgets/controller de/vw/mib/bap/mqbab2/telephone de/vw/mib/bap/mqbab2/audiosd -name '*.class' | sed 's/\.class$//; s,/,.,g') \
   | grep -E 'java/lang/StringBuilder|java/util/regex|java/util/concurrent|java/util/Formatter|java/lang/String\.(split|format|matches|replaceAll|replaceFirst|contains|isEmpty)|Integer\.valueOf|java/lang/Iterable|java/util/Arrays\.copyOf|java/lang/Enum' || true)
 [ -z "$scan" ] || { echo "$scan"; fail "forbidden API reference(s) above"; }
 echo "   0 forbidden references"
@@ -193,21 +196,28 @@ echo "== host tests (host JDK 8; base.jar on the classpath supplies the framewor
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/AppConnectListTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/AudioFocusTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/DisplayProbeTest.java" \
+  "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/PresetProbe.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/ClusterTest.java"
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" HostHarness
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.BridgeTest "$here/out/test/bridge"
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.FeedbackTest
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.InputTest
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.metalog.ScrollTest
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectTextTest
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectListTest
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.AudioFocusTest
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.DisplayProbeTest
-"$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" de.vw.mib.asl.internal.carplay.wcarhmi.ClusterTest "$here/out/test/cluster" "$BASE"
+T="$here/out/test/log"; mkdir -p "$T"; pids=""; n=0        # the suites do not share files: run them side by side
+suite() { n=$((n + 1)); "$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" "$@" > "$T/$n" 2>&1 & pids="$pids $!"; }
+suite HostHarness
+suite de.vw.mib.asl.internal.carplay.wcarhmi.BridgeTest "$here/out/test/bridge"
+suite de.vw.mib.asl.internal.carplay.wcarhmi.FeedbackTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.InputTest
+suite de.vw.mib.asl.internal.carplay.metalog.ScrollTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectTextTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectListTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.AudioFocusTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.DisplayProbeTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.ClusterTest "$here/out/test/cluster" "$BASE"
+bad=0; k=0
+for p in $pids; do k=$((k + 1)); wait "$p" || bad=1; cat "$T/$k"; done
+[ "$bad" = 0 ] || fail "host tests failed (above)"
 
 echo "== artifact"
 unzip -Z1 "$here/out/ClusterText.jar" | grep -c '\.class$' | sed 's/^/   classes: /'
 echo "   size: $(wc -c < "$here/out/ClusterText.jar" | tr -d ' ') bytes (stage G: $(wc -c < "$STAGEG" | tr -d ' '))"
 shasum -a 256 "$here/out/ClusterText.jar"
 echo "== on-car installer dry run (stageh.sh / stageh_rollback.sh vs a fake /mnt/app)"
-sh "$here/test/dryrun_stageh.sh" /bin/sh | tail -1
+dry=$(sh "$here/test/dryrun_stageh.sh" /bin/sh); echo "$dry" | grep -v "^  ok"
+echo "$dry" | grep -q ": 0 failure" || fail "installer dry run failed: set STAGEH_SIZE in sdcard/stageh.sh to the size above, STAGEH_SHA in tools/prepare_oncar_sd.sh"

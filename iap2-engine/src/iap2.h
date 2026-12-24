@@ -182,6 +182,7 @@ typedef struct {
     int      route_guidance;      /* D-079: RouteGuidanceDisplayComponent (30), 5200/5203 sent, 5201/5202 received */
     int      communications;      /* D-090: 4157/4159 sent, 4158 received: the carrier name + signal for the cluster */
     int      telephony;           /* D-097: call state + recents for the cluster, dial/accept/end from the wheel */
+    int      rg_extra;            /* D-100: lanes (0x5204, component 30 sub-ids 7/8) + exit numbers; needs route_guidance */
 } iap2_acc_cfg;
 
 /* D-073 NowPlayingUpdate (0x5001) state, merged across partial updates (LIVI iap2-csm now_playing.rs):
@@ -205,7 +206,15 @@ typedef struct {
     int64_t  dist_m;              /* 0x5202 5 distance between maneuvers, -1 */
     int      dist_unit;
     char     desc[96], after[96]; /* 0x5202 2 description, 4 road after the maneuver */
+    char     exit[24];            /* D-100: 0x5202 13 exit number/name as signed */
 } iap2_rg_man;
+/* D-100 LaneGuidanceInfo (0x5204): sets of lanes sent ahead, each under an index; 0x5201 16 names the current one and
+ * 18 says whether to show it (FACT-UPSTREAM elibosley/mib2-carplay-cluster docs, an Apple Maps capture) */
+#define IAP2_LANE_SETS 8
+#define IAP2_LANES     12
+#define IAP2_LANE_ANG  6
+typedef struct { int pos, status, hl, nang, ang[IAP2_LANE_ANG]; } iap2_lane;   /* status 0 no, 1 usable, 2 best */
+typedef struct { int idx, n; uint32_t age; iap2_lane lane[IAP2_LANES]; } iap2_lane_set;   /* idx -1 = free */
 typedef struct {
     char     app[48];             /* 0x5201 19 SourceName */
     int      app_supp;            /* 0x5201 20 SourceSupportsRouteGuidance */
@@ -216,6 +225,9 @@ typedef struct {
     int      count;               /* 0x5201 14 */
     char     road[96], dest[96];  /* 0x5201 3 current road, 4 destination */
     iap2_rg_man man[IAP2_RG_MAN];
+    int      lane_sel, lane_show; /* 0x5201 16 / 18 */
+    iap2_lane_set lanes[IAP2_LANE_SETS];
+    uint32_t lane_age;
     uint32_t updates;             /* 5201/5202 messages merged since the session started */
 } iap2_rg;
 
@@ -236,6 +248,7 @@ typedef struct {
  * Numbers and names go only to the RAM snapshot for the cluster, never to a log. */
 #define IAP2_TEL_CALLS   4
 #define IAP2_TEL_RECENTS 12        /* the most a CarPlay accessory may ask for */
+#define IAP2_TEL_FAVS    8         /* D-100 */
 typedef struct {
     int      used;
     int      status;               /* 0 disconnected 1 sending 2 ringing 3 connecting 4 active 5 held 6 disconnecting */
@@ -252,6 +265,8 @@ typedef struct {
     iap2_call   call[IAP2_TEL_CALLS];
     iap2_recent rec[IAP2_TEL_RECENTS];
     int         nrec;              /* the phone's RecentsListCount, clipped; -1 = no list yet */
+    iap2_recent fav[IAP2_TEL_FAVS]; /* D-100: 0x4171 6 {0 index, 1 number, 2 name}, 7 count */
+    int         battery, charging; /* D-100: 0xAE01 6 percent, 5 (0 no, 1 charging, 2 charged); -1 = not sent */
     uint32_t    updates;
 } iap2_tel;
 enum { IAP2_TEL_NONE = 0, IAP2_TEL_DIAL, IAP2_TEL_REDIAL, IAP2_TEL_ACCEPT, IAP2_TEL_END };

@@ -13,14 +13,15 @@ import generated.de.vw.mib.asl.internal.ListManager;
  * the stock BAP navigation functions draw them:
  *   lists 751 + 838  maneuver rows {main element, direction, z-level, side streets}
  *   ASL 732          guidance status (0 off, 1 active), ASL 738 the current road
- *   ASLNavBAPAPI     distance to the turn + bargraph, turn-to road, distance and time to the destination
+ *   ASLNavBAPAPI     distance to the turn + bargraph, turn-to road + exit number, distance and time to the destination
+ *   list 742         D-100 the lanes, drawn only while the car's own setting "lane guidance" is on
  * The car's own guidance always wins: while it runs nothing here writes. Written on the ASL thread, changes only.
  * Opt-out marker wcarhmi.nocnav. Road names are never logged.
  */
 final class ClusterNav {
     static final int P_GUIDANCE_STATUS = 732;
     static final int P_CURRENT_STREET = 738;
-    static final int L_MANEUVER = 751, L_MANEUVER_2 = 838;
+    static final int L_MANEUVER = 751, L_MANEUVER_2 = 838, L_LANES = 742;
     static final int BAR_FROM_M = 300;             // the closing-in bar is shown over the last 300 m
     static final int THEN_WITHIN_M = 300;          // the turn after next, when it follows this closely
     static final long EMPTY_KEEP_MS = 3000L;       // the phone sends an empty turn list every few seconds and on a reroute
@@ -37,7 +38,7 @@ final class ClusterNav {
     /** everything on the screen */
     static final class Shown {
         int[][] rows = {{ManeuverMap.NO_INFO, 0}};
-        String road = "", turnTo = "";
+        String road = "", turnTo = "", exit = "", lanes = "";
         int dist = -1, total = -1, secs = -1;
 
         String rowKey() {
@@ -50,6 +51,7 @@ final class ClusterNav {
 
         boolean same(Shown o) {
             return o != null && this.rowKey().equals(o.rowKey()) && this.road.equals(o.road) && this.turnTo.equals(o.turnTo)
+                    && this.exit.equals(o.exit) && this.lanes.equals(o.lanes)
                     && this.dist == o.dist && this.total == o.total && this.secs == o.secs;
         }
     }
@@ -99,6 +101,9 @@ final class ClusterNav {
         if (s.same(this.shown)) {
             return;
         }
+        if (this.shown == null ? s.lanes.length() > 0 : !s.lanes.equals(this.shown.lanes)) {
+            l.log("cnav: " + LaneRows.parse(s.lanes).length + " lanes");
+        }
         if (this.shown == null || !s.rowKey().equals(this.shown.rowKey())) {
             l.log("cnav: turn " + r.man[0].type + (this.leftTraffic ? " (left traffic)" : "") + " angle " + r.man[0].angle + " -> "
                     + s.rowKey() + "in " + s.dist + " m, turn-to road " + s.turnTo.length() + " chars");
@@ -117,6 +122,7 @@ final class ClusterNav {
         if (a.idx < 0 && this.shown != null && now - this.lastTurnAt < EMPTY_KEEP_MS && now >= this.lastTurnAt) {
             s.rows = this.shown.rows;
             s.turnTo = this.shown.turnTo;
+            s.exit = this.shown.exit;
         } else if (a.idx >= 0) {
             this.lastTurnAt = now;
             int[] first = ManeuverMap.map(a.type, this.leftTraffic, a.angle);
@@ -124,7 +130,9 @@ final class ClusterNav {
             s.rows = then ? new int[][]{first, ManeuverMap.map(b.type, b.side >= 0 ? b.side == 1 : this.leftTraffic, b.angle)}
                     : new int[][]{first};
             s.turnTo = a.type < 0 ? "" : a.after;
+            s.exit = a.type < 0 ? "" : a.exit;
         }
+        s.lanes = r.lanes;
         s.road = r.road;
         s.dist = r.manDist;
         s.total = r.dist;
@@ -154,8 +162,11 @@ final class ClusterNav {
                     if (before == null || !s.rowKey().equals(before.rowKey())) {
                         rows(s.rows);
                     }
-                    if (before == null || !s.turnTo.equals(before.turnTo)) {
-                        api.updateBapTurnToInfo(s.turnTo, "");
+                    if (before == null || !s.turnTo.equals(before.turnTo) || !s.exit.equals(before.exit)) {
+                        api.updateBapTurnToInfo(s.turnTo, s.exit);
+                    }
+                    if (before == null || !s.lanes.equals(before.lanes)) {
+                        lanes(LaneRows.parse(s.lanes));
                     }
                     if (before == null || !s.road.equals(before.road)) {
                         ServiceManager.aslPropertyManager.valueChangedString(P_CURRENT_STREET, s.road);
@@ -187,6 +198,7 @@ final class ClusterNav {
                     }
                     ServiceManager.aslPropertyManager.valueChangedInteger(P_GUIDANCE_STATUS, 0);
                     rows(new int[][]{{0, 0}});
+                    lanes(new LaneRows.Row[0]);
                     ASLNavBAPAPI api = ASLNavBAPFactory.getNavBAPApi();
                     api.updateBapTurnToInfo("", "");
                     api.updateBapDistanceToNextManeuver(0, 0, false, 0);
@@ -205,6 +217,22 @@ final class ClusterNav {
             }
             ListManager.getGenericASLList(L_MANEUVER).updateList(a);
             ListManager.getGenericASLList(L_MANEUVER_2).updateList(a);
+        }
+
+        /** markings and lane kind are not known from the phone (values as sent by the upstream cluster projects) */
+        static void lanes(LaneRows.Row[] r) {
+            GenericCollector[] a = new GenericCollector[r.length];
+            for (int i = 0; i < r.length; i++) {
+                a[i] = new GenericCollector();
+                a[i].setIntItem(0, r[i].direction);
+                a[i].setStringItem(1, r[i].sides);
+                a[i].setIntItem(2, 0);
+                a[i].setIntItem(3, 0);
+                a[i].setIntItem(4, 0);
+                a[i].setIntItem(5, 15);
+                a[i].setIntItem(6, r[i].advice);
+            }
+            ListManager.getGenericASLList(L_LANES).updateList(a);
         }
 
         private void run(final Runnable r) {

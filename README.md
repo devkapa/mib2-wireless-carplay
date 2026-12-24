@@ -13,6 +13,7 @@ tied to exact binary hashes and refuses to load anywhere else.
 | Song text on one line | host-tested, not yet run in the car |
 | CarPlay directions on the cluster's navigation page | host-tested, not yet run in the car |
 | Recent calls, dial, answer and hang up from the cluster | host-tested, not yet run in the car |
+| Lanes, exit numbers, phone battery, missed calls, favourites on the cluster; radio arrow keys follow the radio setting | host-tested; unknown which of these this cluster draws |
 | 2.4 GHz tuning (20 MHz, more transmit power, larger buffers, phone link statistics) | host-tested; its effect is not measured |
 | Permanent install without an SD card | host-tested, not yet run in the car |
 | 5 GHz | the phone never joined the unit's 5 GHz network; not pursued |
@@ -35,9 +36,9 @@ does not.
 
 ## What is not here
 
-No VW firmware, no maps, no extracted keys, no ready-made binaries. Three HMI classes are changed versions of VW
+No VW firmware, no maps, no extracted keys, no ready-made binaries. Four HMI classes replace or change VW
 classes and are left out, so `hmi/` does not build a complete jar by itself: `CurrentStationInfo`,
-`DefaultCanvasController`, `TelephoneBindingFactoryCarPlay`. The ARM builds link against libraries from your own unit.
+`DefaultCanvasController`, `TelephoneBindingFactoryCarPlay`, `PreferredList`. The ARM builds link against libraries from your own unit.
 Some dry runs need files from your own unit in `unit-files/` (`etc/mm/iap2.cfg`, `mnt/app/eso/hmi/lsd/lsd.sh`).
 
 ## Tests (macOS)

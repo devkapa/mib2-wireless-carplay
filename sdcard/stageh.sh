@@ -22,7 +22,7 @@ BAK=$DIR/ClusterText.jar.stageG
 NEW=$DIR/ClusterText.jar.new
 SRC="$1"
 STAGEG_SIZE=23593
-STAGEH_SIZE=196469
+STAGEH_SIZE=211254
 # every earlier stage-H build size we know how to upgrade in place from (H1 popup-only, H2 +canvas geometry)
 STAGEH_PREV_SIZES="57734 60984 63670 64117 67957 70604 70667 75017 86374 101250 107597 112314 118539 130428 131155 131445 143614 146556 147337 147700 151031 151131 157490 160065 160741 163590"
 size() { s=$(wc -c < "$1" 2>/dev/null); set -- $s; echo "$1"; }

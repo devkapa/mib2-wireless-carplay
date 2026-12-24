@@ -428,11 +428,13 @@ int main(void)
             strcpy(tl.call[1].uuid, "U"); strcpy(tl.call[1].num, "12"); strcpy(tl.call[1].name, "N");
             tl.rec[0].used = 1; tl.rec[0].type = 3; tl.rec[0].when = 1700000000; strcpy(tl.rec[0].num, "34");
             tl.rec[1].used = 1;                                   /* withheld number: left out */
+            tl.battery = 64; tl.charging = 1;
+            tl.fav[2].used = 1; strcpy(tl.fav[2].num, "56"); strcpy(tl.fav[2].name, "F"); tl.fav[3].used = 1;
             btd_tel_write(&g_btd, &tl);
             FILE *tf = fopen(tp, "r"); size_t tn = tf ? fread(got2, 1, sizeof got2 - 1, tf) : 0;
             if (tf) fclose(tf);
             got2[tn] = 0;
-            CHECK(strstr(got2, "live=1\nrecents=2\ncall=4\t2\tU\t12\tN\nrec=3\t1700000000\t34\t\nversion=iap2btd-tel-1\n") != 0);
+            CHECK(strstr(got2, "live=1\nrecents=2\ncall=4\t2\tU\t12\tN\nrec=3\t1700000000\t34\t\nfav=56\tF\nbattery=64\ncharging=1\nversion=iap2btd-tel-1\n") != 0);
             CHECK(btd_tel_take(&g_btd, num, sizeof num) == IAP2_TEL_NONE);
             tf = fopen(rq, "w"); fputs("proto=1\nop=dial\nnum=123\n", tf); fclose(tf);
             CHECK(btd_tel_take(&g_btd, num, sizeof num) == IAP2_TEL_NONE);
@@ -440,6 +442,31 @@ int main(void)
             CHECK(btd_tel_take(&g_btd, num, sizeof num) == IAP2_TEL_DIAL && strcmp(num, "123") == 0);
             CHECK(btd_tel_take(&g_btd, num, sizeof num) == IAP2_TEL_NONE);
             g_btd.tel_path[0] = g_btd.tel_req[0] = 0;
+        }
+        {   /* D-100: the lanes on the screen + the exit; only the selected set, only while the phone shows it */
+            char rp[300], got3[4096];
+            static iap2_rg rg;
+            FILE *rf; size_t rn; int pass;
+            snprintf(rp, sizeof rp, "%s/rg.txt", dir);
+            CHECK(strlen(rp) < sizeof g_btd.rg_path);
+            strcpy(g_btd.rg_path, rp);
+            rg.updates = 1; rg.state = 1; rg.cur = 5; rg.lane_sel = 7;
+            for (pass = 0; pass < IAP2_RG_MAN; pass++) rg.man[pass].idx = -1;
+            rg.man[3].idx = 5; strcpy(rg.man[3].exit, "12A");
+            rg.lanes[1].idx = 6; rg.lanes[1].n = 1;
+            rg.lanes[4].idx = 7; rg.lanes[4].n = 2;
+            rg.lanes[4].lane[0].hl = IAP2_RG_NOANGLE; rg.lanes[4].lane[0].nang = 2; rg.lanes[4].lane[0].ang[0] = -90;
+            rg.lanes[4].lane[1].pos = 1; rg.lanes[4].lane[1].status = 2; rg.lanes[4].lane[1].hl = 90;
+            for (pass = 0; pass < 2; pass++) {
+                rg.lane_show = pass;
+                btd_rg_write(&g_btd, &rg);
+                rf = fopen(rp, "r"); rn = rf ? fread(got3, 1, sizeof got3 - 1, rf) : 0;
+                if (rf) fclose(rf);
+                got3[rn] = 0;
+                CHECK(strstr(got3, pass ? "\nlanes=0,0,-32768,-90/0;1,2,90,\nm1_exit=12A\nroad=" : "\nlanes=\nm1_exit=12A\nroad=") != 0);
+                CHECK(strstr(got3, "\nversion=iap2btd-rg-1\n") != 0);
+            }
+            g_btd.rg_path[0] = 0;
         }
     }
 
@@ -623,12 +650,12 @@ int main(void)
         pump(&ph, 2500);
         CHECK(ph.got_5703 && !ph.got_4301);                /* 4300 answered with a retry, not a 4301 */
         write_file_str(start_path,
-            "ip=fe80::5eff:fe00:b301\nport=5100\ndeviceid=02:00:5E:00:B3:01\n"
+            "ip=fe80::0:5eff:fe00:b301\nport=5100\ndeviceid=02:00:5E:00:B3:01\n"
             "publickey=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\nsrcvers=320.17.3\n");
         pump(&ph, 1500);
         CHECK(ph.got_4301);
         CHECK(!strcmp(ph.st_ssid, "VW_WLAN_TEST") && ph.st_has_pass && ph.st_channel == 36);
-        CHECK(!strcmp(ph.st_ip, "fe80::5eff:fe00:b301"));
+        CHECK(!strcmp(ph.st_ip, "fe80::0:5eff:fe00:b301"));
         CHECK(!ph.st_has_security);                        /* WPA2: the 4301 security param is omitted */
         CHECK(ph.st_port == 5100 && !strcmp(ph.st_devid, "02:00:5E:00:B3:01"));
         CHECK(ph.st_pk_len == 65 && !strcmp(ph.st_srcvers, "320.17.3"));   /* 64 hex + NUL */
@@ -642,7 +669,7 @@ int main(void)
             int n = fd >= 0 ? (int)read(fd, lb, sizeof lb - 1) : -1;
             if (n >= 0) lb[n] = 0;
             CHECK(n >= 0 && strstr(lb, "4301: start data incomplete"));
-            CHECK(n >= 0 && strstr(lb, "4301: start data ip=fe80::5eff:fe00:b301 port=5100"));
+            CHECK(n >= 0 && strstr(lb, "4301: start data ip=fe80::0:5eff:fe00:b301 port=5100"));
             CHECK(n < 0 || !strstr(lb, "TESTPASS-secret-99"));
             if (fd >= 0) close(fd);
         }

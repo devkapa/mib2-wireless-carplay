@@ -96,7 +96,7 @@ final class ManeuverMap {
         return a >= -180 && a <= 180;
     }
 
-    private static int sixteenth(int angle) {
+    static int sixteenth(int angle) {
         return quantise(angle, 16);
     }
 

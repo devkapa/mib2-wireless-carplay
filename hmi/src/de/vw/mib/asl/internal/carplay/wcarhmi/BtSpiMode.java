@@ -14,7 +14,7 @@ import java.io.FileOutputStream;
  * ASI asi.connectivity.bluetooth.BluetoothSmartphoneIntegration.updateSmartphoneMode(CARPLAY, {deviceID}) (instance 0,
  * the string as received; CDIOManager::handleSessionControl 0x15c190 -> updateMode 0x163278) and with NOTHING at
  * teardown (0x15ecf0). In that mode the bluetooth app disconnects and stops reconnecting phones and refuses HFP and
- * pairing (CBT_CTRL::updateSmartphoneMode 0x1f1a4c). Trial 28: without it iOS kept "VW BT 1464" (A2DP) as its audio
+ * pairing (CBT_CTRL::updateSmartphoneMode 0x1f1a4c). Trial 28: without it iOS kept "VW BT 0000" (A2DP) as its audio
  * route and never opened a CarPlay audio stream.
  *
  * One worker thread drives the service to the wanted state (connectAsync, waitUntilAlive, then the one-way call), so
