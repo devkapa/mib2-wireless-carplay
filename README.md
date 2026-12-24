@@ -73,7 +73,8 @@ Independent projects on the same or sibling units, whose published findings were
 
 ## Licence
 
-Not chosen yet: until a licence file appears, all rights are reserved for the project's own code. Third-party code keeps
+The project's own code is under the GNU GPL, version 3 (`LICENSE`), with an additional permission for the Helix decoder and the unit's
+own software (`LICENSE-EXCEPTION.md`). Third-party code keeps
 its own terms: libopus (BSD, `receiver/third_party/opus-1.5.2/COPYING`) and the Helix AAC decoder (RPSL/RCSL, texts in
 `receiver/third_party/helix-aac/`).
 
