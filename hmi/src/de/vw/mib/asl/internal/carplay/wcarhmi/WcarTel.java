@@ -1,0 +1,286 @@
+package de.vw.mib.asl.internal.carplay.wcarhmi;
+
+import de.vw.mib.asl.framework.internal.framework.ServiceManager;
+import de.vw.mib.asl.internal.phone.callstacks.transformer.PhoneCallstacksCallstacksCollector;
+import de.vw.mib.genericevents.ThreadSwitchingTarget;
+import generated.de.vw.mib.asl.internal.ListManager;
+import org.dsi.ifc.telephoneng.CallStackEntry;
+
+/**
+ * D-097: phone calls from the steering wheel while wireless CarPlay runs. iap2btd (--phone) writes the phone's calls and
+ * recent calls to /dev/shmem/wcar_tel.txt; the calls go to the stock CarPlay call table (AudioFocus, CarPlay task), the
+ * recents to the car's own call lists the cluster reads (1104 dialled, 1105 missed, 1106 received, 1107 all). What the
+ * driver does on the cluster comes back through the TelephoneBindingFactoryCarPlay stages as one request file that
+ * iap2btd turns into InitiateCall / AcceptCall / EndCall. Opt-out marker wcarhmi.notel (stock phone screen).
+ * Numbers and names stay in RAM; the log gets counts.
+ */
+public final class WcarTel {
+    static String PATH = "/dev/shmem/wcar_tel.txt";
+    static String REQ = "/dev/shmem/wcar_tel.req";
+    static final int L_DIALLED = 1104, L_MISSED = 1105, L_RECEIVED = 1106, L_ALL = 1107;
+
+    static final class Call {
+        int status, dir;
+        String uuid = "", number = "", name = "";
+
+        /** iAP2 1 sending, 2 ringing, 3 connecting, 4 active, 5 held -> DSI 3 connecting, 1 active, 2 holding */
+        int dsiStatus() {
+            return this.status == 4 ? 1 : this.status == 5 ? 2 : 3;
+        }
+
+        int dsiDirection() {
+            return this.dir == 1 ? 0 : this.dir == 2 ? 1 : 2;
+        }
+    }
+
+    static final class Recent {
+        int type;                                   // 1 incoming, 2 outgoing, 3 missed
+        String number = "", name = "";
+    }
+
+    static final class Snap {
+        boolean live;
+        Call[] calls = new Call[0];
+        Recent[] recents = new Recent[0];
+    }
+
+    private static volatile boolean ours;
+    private static volatile Snap snap = new Snap();
+    private static String lastRecents = "";
+    private static boolean listsOurs;
+    private static int seq;
+
+    private WcarTel() {
+    }
+
+    static void off() {
+        ours = false;
+        snap = new Snap();
+    }
+
+    /** poller, once per second */
+    static void tick(boolean on, AslHmiSink.Log l) {
+        if (!on) {
+            off();
+            if (listsOurs) {
+                listsOurs = false;
+                lastRecents = "";
+                publish(new Recent[0]);
+                l.log("tel: recent calls withdrawn");
+            }
+            return;
+        }
+        Snap s = parse(WcarHmiBridge.readUpTo(PATH, 8192));
+        if (s != null) {
+            snap = s;
+            String k = key(s.recents);
+            if (s.live && !k.equals(lastRecents)) {
+                lastRecents = k;
+                listsOurs = true;
+                publish(s.recents);
+                l.log("tel: " + s.recents.length + " recent calls -> cluster lists");
+            }
+        }
+        ours = true;
+    }
+
+    /** the cluster's phone functions are ours (asked when the car builds them) */
+    public static boolean active() {
+        return ours;
+    }
+
+    /** the phone has answered: it takes calls from the car */
+    public static boolean ready() {
+        return ours && snap.live;
+    }
+
+    public static void note(String s) {
+        WcarHmiBridge.log("tel: " + s);
+    }
+
+    static Call[] calls() {
+        Snap s = snap;
+        return ours && s.live ? s.calls : new Call[0];
+    }
+
+    /** a dial string as the phone accepts it, or null */
+    public static String clean(String n) {
+        if (n == null) {
+            return null;
+        }
+        StringBuffer b = new StringBuffer();
+        int digits = 0;
+        for (int i = 0; i < n.length(); i++) {
+            char c = n.charAt(i);
+            if (c >= '0' && c <= '9') {
+                digits++;
+                b.append(c);
+            } else if (c == '*' || c == '#' || c == '+' && b.length() == 0) {
+                b.append(c);
+            } else if (c != ' ' && c != '-' && c != '(' && c != ')' && c != '/' && c != '.' && c != 0xA0) {
+                return null;
+            }
+        }
+        return digits == 0 || b.length() > 40 ? null : b.toString();
+    }
+
+    public static boolean dial(String number) {
+        String n = clean(number);
+        return n != null && ready() && send("dial", "num=" + n + "\n");
+    }
+
+    public static boolean redial() {
+        return ready() && send("redial", "");
+    }
+
+    public static boolean accept() {
+        return ready() && send("accept", "");
+    }
+
+    public static boolean end() {
+        return ready() && send("end", "");
+    }
+
+    private static synchronized boolean send(String op, String extra) {
+        boolean ok = WcarHmiBridge.writeSmall(REQ, "proto=1\nseq=" + ++seq + "\nop=" + op + "\n" + extra + "version=1\n");
+        WcarHmiBridge.log("tel: " + op + " from the cluster " + (ok ? "requested" : "- request not written"));
+        return ok;
+    }
+
+    /** null when absent or incomplete */
+    static Snap parse(String text) {
+        if (text == null) {
+            return null;
+        }
+        Snap s = new Snap();
+        Call[] c = new Call[8];
+        Recent[] r = new Recent[32];
+        int nc = 0, nr = 0;
+        boolean complete = false;
+        int pos = 0;
+        while (pos < text.length()) {
+            int nl = text.indexOf('\n', pos);
+            if (nl < 0) {
+                nl = text.length();
+            }
+            String line = text.substring(pos, nl);
+            pos = nl + 1;
+            complete = false;
+            if (line.equals("live=1")) {
+                s.live = true;
+            } else if (line.startsWith("version=")) {
+                complete = line.length() > 8;
+            } else if (line.startsWith("call=") && nc < c.length) {
+                Call x = new Call();
+                x.status = num(field(line, 5, 0));
+                x.dir = num(field(line, 5, 1));
+                x.uuid = field(line, 5, 2);
+                x.number = field(line, 5, 3);
+                x.name = field(line, 5, 4);
+                if (x.uuid.length() > 0 && x.status >= 1 && x.status <= 5) {     // 6 = hanging up: gone for the cluster
+                    c[nc++] = x;
+                }
+            } else if (line.startsWith("rec=") && nr < r.length) {
+                Recent x = new Recent();
+                x.type = num(field(line, 4, 0));
+                x.number = field(line, 4, 2);
+                x.name = field(line, 4, 3);
+                if (x.number.length() > 0) {
+                    r[nr++] = x;
+                }
+            }
+        }
+        if (!complete) {
+            return null;
+        }
+        s.calls = new Call[nc];
+        System.arraycopy(c, 0, s.calls, 0, nc);
+        s.recents = new Recent[nr];
+        System.arraycopy(r, 0, s.recents, 0, nr);
+        return s;
+    }
+
+    private static String field(String line, int from, int n) {
+        int p = from;
+        for (int i = 0; i < n; i++) {
+            p = line.indexOf('\t', p) + 1;
+            if (p == 0) {
+                return "";
+            }
+        }
+        int e = line.indexOf('\t', p);
+        return e < 0 ? line.substring(p) : line.substring(p, e);
+    }
+
+    private static int num(String v) {
+        try {
+            return Integer.parseInt(v);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    static String key(Call[] c) {
+        StringBuffer b = new StringBuffer();
+        for (int i = 0; i < c.length; i++) {
+            b.append(c[i].uuid).append('|').append(c[i].dsiStatus()).append('|').append(c[i].dsiDirection()).append('|')
+                    .append(c[i].number).append('|').append(c[i].name).append('\n');
+        }
+        return b.toString();
+    }
+
+    private static String key(Recent[] r) {
+        StringBuffer b = new StringBuffer("n" + r.length);
+        for (int i = 0; i < r.length; i++) {
+            b.append(r[i].type).append('|').append(r[i].number).append('|').append(r[i].name).append('\n');
+        }
+        return b.toString();
+    }
+
+    /** the car's list rows for one call type (0 = all), newest first as the phone sends them. No date: the car would show
+     *  the phone's UTC time as local time. */
+    static PhoneCallstacksCallstacksCollector[] rows(Recent[] r, int type) {
+        int n = 0;
+        for (int i = 0; i < r.length; i++) {
+            if (type == 0 || r[i].type == type) {
+                n++;
+            }
+        }
+        PhoneCallstacksCallstacksCollector[] a = new PhoneCallstacksCallstacksCollector[n];
+        n = 0;
+        for (int i = 0; i < r.length; i++) {
+            if (type != 0 && r[i].type != type) {
+                continue;
+            }
+            CallStackEntry e = new CallStackEntry();
+            e.clEntryID = i + 1;
+            e.clNumber = r[i].number;
+            e.clName = r[i].name;
+            e.clEntryType = r[i].type == 1 ? 1 : r[i].type == 3 ? 2 : 0;    // DSI: 1 received, 2 missed, 0 dialled
+            a[n] = new PhoneCallstacksCallstacksCollector();
+            a[n].callListEntry = e;
+            a[n].entryType = e.clEntryType;
+            n++;
+        }
+        return a;
+    }
+
+    private static void publish(final Recent[] r) {
+        ThreadSwitchingTarget ts = ServiceManager.aslThreadSwitch;
+        if (ts == null) {
+            return;
+        }
+        ts.enqueue(new Runnable() {
+            public void run() {
+                try {
+                    ListManager.getGenericASLList(L_DIALLED).updateList(rows(r, 2));
+                    ListManager.getGenericASLList(L_MISSED).updateList(rows(r, 3));
+                    ListManager.getGenericASLList(L_RECEIVED).updateList(rows(r, 1));
+                    ListManager.getGenericASLList(L_ALL).updateList(rows(r, 0));
+                } catch (Throwable t) {
+                    WcarHmiBridge.log("tel: lists " + t);
+                }
+            }
+        });
+    }
+}

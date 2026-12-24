@@ -1,0 +1,18 @@
+# [WiFi] section for the armed iap2.cfg. Copy this file to
+#   <repo>/.credentials/iap2-wcar.cfg.local     (gitignored)
+# and fill in YOUR hotspot values. package_w2.sh splices this section into the
+# unit's own stock iap2.cfg (from the D0 backup); nothing here is committed.
+#
+# Key spelling matters: the driver looks up SSID / Passphrase / SecurityType /
+# Channel exactly like this (wifi_acc_config_info, audit 2026-10-07 item 3).
+# enable / id / name / carplay are the lower-case keys of the transport-component
+# advertisement (WIRELESS_CARPLAY_STAGE_D_SPEC section 1.3).
+[WiFi]
+enable=yes
+id=6
+name=WiFi
+carplay=yes
+SSID=PASTE_SSID_HERE
+Passphrase=PASTE_PASSPHRASE_HERE
+SecurityType=WPA2
+Channel=11

@@ -1,0 +1,101 @@
+#!/bin/sh
+# boot.sh -- keeps the wireless CarPlay stack running from the unit itself, no SD card (D-099). Started by gate.sh.
+# Runs from a RAM copy (/ramdisk/wcar): the flash is written only when the paired phone changes.
+#   off switches: a file "off" in /mnt/app/wcar, or "wcarperm.off" in the root of an inserted SD card
+# Only cat ls mkdir cp mv sleep grep wc + shell builtins (no tr/cksum/cmp/printf on this unit).
+export PATH=/proc/boot:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin:/eso/bin:$PATH
+unset LD_PRELOAD
+R="${WCAR_ROOT:-/mnt/app/wcar}"
+RUN="${WCAR_RUNDIR:-/ramdisk/wcar}"
+C="${WCAR_COUNT:-/mnt/ota/wcar_starts}"
+APP="${WCAR_APP:-/mnt/app}"
+SDS="${WCAR_SDS:-/fs/sda0 /fs/sdb0}"
+TICK="${WCAR_TICK:-20}"
+HMIOK="${WCAR_HMI_OK:-120}"
+LOGMAX=400000
+size() { set -- $(wc -c < "$1" 2>/dev/null); echo "${1:-0}"; }
+blog() { echo "$*" >> "$RUN/boot.log" 2>/dev/null; }
+off() { [ -f "$R/off" ] && return 0; for s in $SDS; do [ -f "$s/wcarperm.off" ] && return 0; done; return 1; }
+hmi_up() { pidin arg 2>/dev/null | grep -q '[j]9'; }
+leave() { : > "$RUN/boot.pid"; exit "$1"; }
+
+mkdir -p "$RUN" 2>/dev/null
+# the HMI lasted two minutes: its start was good (also when only the HMI restarted and a supervisor already runs)
+( sleep "$HMIOK"; hmi_up && echo 0 > "$C" ) &
+if [ -s "$RUN/boot.pid" ]; then
+  read p < "$RUN/boot.pid"
+  kill -0 "$p" 2>/dev/null && exit 0
+fi
+echo $$ > "$RUN/boot.pid"
+
+# the payload into RAM; every file must have its packaged size
+copy_payload() {
+  mkdir -p "$RUN/w2/PhoneCustomer" || return 1
+  while read f n; do
+    [ "$(size "$RUN/w2/$f")" = "$n" ] && continue
+    cp "$R/w2/$f" "$RUN/w2/$f" 2>/dev/null
+    [ "$(size "$RUN/w2/$f")" = "$n" ] || { blog "payload: $f is $(size "$RUN/w2/$f") bytes, expected $n - not starting"; return 1; }
+  done < "$R/SIZES"
+  cp "$R/perm.env" "$RUN/w2/trial.env" || return 1
+  for f in wcar_v2.id wcar_phones.txt; do [ -f "$R/state/$f" ] && [ ! -f "$RUN/w2/$f" ] && cp "$R/state/$f" "$RUN/w2/$f"; done
+  sleep 2; : > "$RUN/saved"          # files newer than this one have changed since the copy
+  return 0
+}
+# a newly paired phone is remembered across restarts
+save_state() {
+  new=0
+  for f in wcar_v2.id wcar_phones.txt; do [ -s "$RUN/w2/$f" ] && [ "$RUN/w2/$f" -nt "$RUN/saved" ] && new=1; done
+  [ "$new" = 1 ] || return 0
+  sleep 2                            # let the daemon finish writing
+  mount -uw "$APP" 2>/dev/null
+  mkdir -p "$R/state"; ok=1
+  for f in wcar_v2.id wcar_phones.txt; do
+    [ -s "$RUN/w2/$f" ] || continue
+    if cp "$RUN/w2/$f" "$R/state/$f.new" && [ "$(size "$R/state/$f.new")" = "$(size "$RUN/w2/$f")" ]; then mv "$R/state/$f.new" "$R/state/$f"; else ok=0; fi
+  done
+  sync; mount -ur "$APP" 2>/dev/null
+  [ "$ok" = 1 ] && { : > "$RUN/saved"; blog "the paired phone is saved"; }
+}
+trim_logs() {   # the daemons append, so emptying a log is safe
+  for f in "$RUN"/w2/*.log "$RUN/w2/events.txt" "$RUN/w2/diag.txt" "$RUN/boot.log" "${WCAR_SHMEM:-/dev/shmem}/btiap.log"; do
+    [ -f "$f" ] && [ "$(size "$f")" -gt "$LOGMAX" ] && : > "$f"
+  done
+}
+stack_on() { [ -n "$IPID" ] && kill -0 "$IPID" 2>/dev/null; }
+start_stack() {
+  STARTS=$((STARTS+1)); T0=$T
+  W2_FOREGROUND=1 /bin/sh "$RUN/w2/install.sh" "$RUN/w2" > /dev/null 2>&1 &
+  IPID=$!; blog "t=${T}s start $STARTS (pid $IPID)"
+}
+stop_stack() {
+  stack_on && kill "$IPID" 2>/dev/null
+  /bin/sh "$RUN/w2/uninstall.sh" "$RUN/w2" > /dev/null 2>&1
+  IPID=""; blog "t=${T}s stopped"
+}
+
+IPID=""; STARTS=0; T=0; T0=0
+off && { blog "switched off"; leave 0; }
+copy_payload || leave 1
+# Bluetooth and the hotspot interface come up a while after the HMI: starting earlier would race the stock set-up
+w=0
+while [ "$w" -lt "${WCAR_WAIT:-150}" ]; do
+  pidin arg 2>/dev/null | grep -q '[b]tstack' && ifconfig uap0 > /dev/null 2>&1 && break
+  sleep 5; w=$((w+5))
+done
+sleep "${WCAR_SETTLE:-15}"; T=$w
+off && { blog "switched off"; leave 0; }
+start_stack
+while :; do
+  sleep "$TICK"; T=$((T+TICK))
+  if off; then stop_stack; leave 0; fi
+  if stack_on; then
+    save_state; trim_logs
+    [ $((T-T0)) -ge 1800 ] && STARTS=1        # half an hour of good service: earlier failures no longer count
+  elif [ "$STARTS" -lt 4 ]; then
+    save_state; blog "t=${T}s the stack ended by itself"
+    start_stack
+  else
+    blog "t=${T}s four starts failed: staying stock until the next restart"
+    stop_stack; leave 1
+  fi
+done

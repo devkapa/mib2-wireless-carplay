@@ -1,0 +1,15 @@
+.DS_Store
+bin/
+out/
+out-host/
+out-cross/
+classes/
+dist/
+unit-files/
+.credentials/
+*.cfg.local
+*.jar
+*.so
+wcar_v2.id
+wcar_phones.txt
+__pycache__/
