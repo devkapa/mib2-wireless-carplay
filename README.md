@@ -17,6 +17,7 @@ tied to exact binary hashes and refuses to load anywhere else.
 | Two map apps open: the idle one no longer clears the directions of the guiding one; after a call the CarPlay sound source is kept 15 s so that the radio does not cut in | host-tested; not run in a car |
 | Lanes, exit numbers, phone battery, missed calls, favourites on the cluster; radio arrow keys follow the radio setting | host-tested; unknown which of these this cluster draws |
 | 2.4 GHz tuning (20 MHz, more transmit power, larger buffers, phone link statistics) | host-tested; its effect is not measured |
+| "For your own safety" message at the start: a tick box in Settings > Screen turns it off, and CarPlay is no longer black underneath it | checked on the emulated unit, not yet run in the car |
 | Permanent install without an SD card | host-tested, not yet run in the car |
 | 5 GHz | the phone never joined the unit's 5 GHz network; not pursued |
 
@@ -39,8 +40,8 @@ does not.
 
 ## What is not here
 
-No VW firmware, no maps, no extracted keys, no ready-made binaries. Four HMI classes replace or change VW
-classes and are left out, so `hmi/` does not build a complete jar by itself: `CurrentStationInfo`,
+No VW firmware, no maps, no extracted keys, no ready-made binaries. Six HMI classes replace or change VW
+classes and are left out, so `hmi/` does not build a complete jar by itself: `CurrentStationInfo`, `PopupHandler`, `AccessImpl`,
 `DefaultCanvasController`, `TelephoneBindingFactoryCarPlay`, `PreferredList`. The ARM builds link against libraries from your own unit.
 Some dry runs need files from your own unit in `unit-files/` (`etc/mm/iap2.cfg`, `mnt/app/eso/hmi/lsd/lsd.sh`).
 
@@ -61,7 +62,7 @@ back first, and test only while parked. No warranty.
 
 ## Testing without a car
 
-[devkapa/mhi2-emulator](https://github.com/devkapa/mhi2-emulator) runs the unit's own QNX, Java machine and HMI on a Mac, from your own firmware.
+[devkapa/mhi2-emulator](https://github.com/devkapa/mhi2-emulator) runs the unit's own QNX, Java machine and HMI on a computer, in a window, from your own firmware.
 
 ## Related work
 

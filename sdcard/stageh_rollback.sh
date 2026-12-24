@@ -21,6 +21,7 @@ if [ "$(size $NEW)" != "$STAGEG_SIZE" ]; then
   echo "ABORT: copy is $(size $NEW) bytes - removed. Live jar untouched."; rm -f $NEW; mount -ur $APP; exit 1
 fi
 mv $NEW $JAR
+rm -f ${WCAR_OTA:-/mnt/ota}/wcar_nonotice   # the choice "Safety message at start" (stage H)
 sync
 mount -ur $APP
 echo "== live jar is now $(size $JAR) bytes (stage G = $STAGEG_SIZE). Reboot the head unit to complete."

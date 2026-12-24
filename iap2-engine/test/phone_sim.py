@@ -189,6 +189,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("port", type=int)
     ap.add_argument("--simplified", action="store_true")
+    ap.add_argument("--daemon", action="store_true", help="the real iap2btd (in the emulator) instead of iap2_bt_host")
     ap.add_argument("--phone-detect-first", action="store_true")
     ap.add_argument("--drop", type=float, default=0)
     ap.add_argument("--seed", type=int, default=1)
@@ -219,7 +220,7 @@ def main():
     assert (0x4301 in sent_ids) == a.simplified and (0x4300 in recv_ids) == a.simplified
     assert 16 not in ids, "USB host component must not be identified over Bluetooth"
     bt = parse_params(first(ident, 17))
-    assert first(bt, 1) == b"blue\x00" and first(bt, 2) == b"" and first(bt, 3) == bytes.fromhex("001A7DDA7113"), bt
+    assert first(bt, 1) == (b"Bluetooth\x00" if a.daemon else b"blue\x00") and first(bt, 2) == b"" and first(bt, 3) == bytes.fromhex("001A7DDA7113"), bt
     wcp = parse_params(first(ident, 24))
     assert first(wcp, 2) == b"" and first(wcp, 4) == b"" and first(wcp, 1) == TEST_SSID
     print("ident OK: BT component + WirelessCarPlay component present, lists consistent")

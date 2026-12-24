@@ -25,7 +25,8 @@ for f in wcar_v2.id wcar_phones.txt; do [ -f "$APP/wcar/state/$f" ] && [ -d "$W/
 rm -rf "${APP:?}/wcar" "${APP:?}/wcar.new" "${APP:?}/wcar.old"
 rm -f "${JARS:?}/wcarhmi.on" "${JARS:?}/wcarhmi.canvas" "${JARS:?}/wcarhmi.cptile" "${JARS:?}/wcarhmi.fps60" "${JARS:?}/wcarhmi.btfull"
 rm -f "${LSD:?}.wcar.backup" "${LSD:?}.wcar.new"
-echo 0 > "${WCAR_COUNT:-/mnt/ota/wcar_starts}"
+C="${WCAR_COUNT:-/mnt/ota/wcar_starts}"; echo 0 > "$C"
+rm -f "${C%/*}/wcar_nonotice"   # the safety message at start is back, as delivered
 sync; mount -ur "$APP"
 [ "${2:-}" = all ] && sh "$W/stageh_rollback.sh"
 echo "== removed (the cluster song text stays on). Restart the unit (hold the power button ~10 s)."

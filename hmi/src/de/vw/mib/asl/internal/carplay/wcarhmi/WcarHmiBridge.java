@@ -37,6 +37,7 @@ public final class WcarHmiBridge implements Runnable {
     static String[] SIM2 = new String[]{"/fs/sda0/wcarhmi.sim2", APP + "wcarhmi.sim2"};
     static String[] NOTEXT = new String[]{"/fs/sda0/wcarhmi.notext", APP + "wcarhmi.notext"};   /* keep the stock App-Connect "via USB" wording */
     static boolean TEXT_ENABLED = true;   /* host tests switch the HMI-text override off (no HMI datapool there) */
+    static boolean NOTICE_ENABLED = true;  /* D-107; host tests switch it off (no HMI pages there) */
     static String PHONES = "/dev/shmem/wcar_phones.txt";   /* D-062: wcard_v2's remembered phone (RAM, removed by uninstall) */
     static String KF_REQ = "/dev/shmem/wcar_kf.req";
     static String AUD_REQ = "/dev/shmem/wcar_audio.req";   /* D-089: the car took the main audio -> wcard_v2 changeModes take */   /* D-075: our canvas was (re-)entered -> wcard_v2 asks for a key frame */
@@ -354,6 +355,16 @@ public final class WcarHmiBridge implements Runnable {
                             } catch (Throwable t) {
                                 log("appconnect text: " + t);
                             }
+                        }
+                    }
+                    if (NOTICE_ENABLED) {
+                        try {   // D-107: the "Safety message at start" tick box on the Screen settings page
+                            SafetyNoticeRow.tick(this.on && !anyExists(SafetyNotice.STOCK));
+                        } catch (LinkageError e) {
+                            NOTICE_ENABLED = false;
+                            log("safety message row: disabled (" + e + ")");
+                        } catch (Throwable t) {
+                            log("safety message row: " + t);
                         }
                     }
                     // read the three producers: null text = incomplete write -> keep the previous snapshot;

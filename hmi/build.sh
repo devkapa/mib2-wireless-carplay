@@ -71,7 +71,9 @@ missing = sorted(set(G) - set(H))
 changed = sorted(k for k in G if k in H and G[k] != H[k])
 allowed = {"de/vw/mib/asl/internal/carplay/metalog/CarPlayMetaLog.class",
            # WS3: the radio/CarPlay cluster-text scroller windows rows inside this BAP shadow
-           "de/vw/mib/bap/mqbab2/audiosd/functions/CurrentStationInfo.class"}
+           "de/vw/mib/bap/mqbab2/audiosd/functions/CurrentStationInfo.class",
+           # D-107: the "for your own safety" message no longer blackens CarPlay (check 2c: one method differs)
+           "de/vw/mib/asl/internal/carplay/common/PopupHandler.class"}
 if missing:
     sys.exit("stage-G classes missing: %s" % missing)
 for c in sorted(set(changed) - allowed):
@@ -81,11 +83,7 @@ for c in sorted(set(changed) - allowed):
     if not c.startswith("de/vw/mib/asl/internal/carplay/metalog/CarPlayMetaLog$"):
         sys.exit("stage-G class changed beyond CarPlayMetaLog: %s" % c)
     print("   CarPlayMetaLog inner changed:", c)
-# PopupHandler must stay byte-identical to the vehicle-validated stage G; CurrentStationInfo is the
-# WS3 scroll shadow and is re-pinned to its expected new hash (changed deliberately, not drifting)
-assert G["de/vw/mib/asl/internal/carplay/common/PopupHandler.class"] \
-    == H["de/vw/mib/asl/internal/carplay/common/PopupHandler.class"], "PopupHandler must be byte-identical to stage G"
-print("   shadow identical: PopupHandler", H["de/vw/mib/asl/internal/carplay/common/PopupHandler.class"][:16])
+# CurrentStationInfo is the WS3 scroll shadow and is re-pinned to its expected new hash (changed deliberately, not drifting)
 CSI = "de/vw/mib/bap/mqbab2/audiosd/functions/CurrentStationInfo.class"
 CSI_EXPECT = os.environ.get("WS3_CSI_SHA", "9cd15ff87732c6684fdbd01bad36acc85ac91bc9e59b74d9756f9c2ea23b9b73")   # D-074: wireless rows also in the CarPlay (type 2) branch; prev c9eac252 = D-073, 688f6944 = WS3
 if CSI_EXPECT:
@@ -102,10 +100,12 @@ SHADOW_D097 = "de/vw/mib/bap/mqbab2/telephone/functions/carplay/TelephoneBinding
 # D-100: the radio list preference (PresetProbe compares it with the stock class)
 SHADOW_D100 = "de/vw/mib/bap/mqbab2/audiosd/functions/PreferredList.class"
 SHADOW_D069 = "de/vw/mib/widgets/controller/DefaultCanvasController.class"
+SHADOW_D107 = "de/vw/mib/asl/framework/internal/diagnosis/config/AccessImpl.class"   # check 2c
 def added_ok(a):
     return a.startswith("de/vw/mib/asl/internal/carplay/wcarhmi/") \
         or a.startswith("de/vw/mib/asl/internal/carplay/metalog/CarPlayMetaLog$") \
         or a == SHADOW_D069 \
+        or a == SHADOW_D107 \
         or a == SHADOW_D100 \
         or a == SHADOW_D097 or a.startswith("de/vw/mib/bap/mqbab2/telephone/functions/carplay/WcarTelStages")
 if any(not added_ok(a) for a in added):
@@ -151,8 +151,51 @@ for k in sorted(B):
 print("   %d stock members bytecode-identical; added: %s" % (len(B), ", ".join(extra)))
 EOF
 
+echo "== check 2c: D-107 shadows = stock bytecode + one hook each (AccessImpl.getBoolean, PopupHandler.popupTimerElapsed)"
+(cd "$here/out/basecls" && unzip -q "$BASE" 'de/vw/mib/asl/framework/internal/diagnosis/config/AccessImpl*.class')
+python3 - "$JDK/bin/javap" "$here/out/basecls" "$here/out/stageg" "$here/classes" <<'EOF'
+import re, subprocess, sys
+javap, base, stageg, mine = sys.argv[1:5]
+def methods(cp, cls):
+    out = subprocess.run([javap, "-c", "-p", "-cp", cp, cls], capture_output=True, text=True, check=True).stdout
+    ms, cur = {}, None
+    for l in out.splitlines():
+        if l.startswith("  ") and not l.startswith("    ") and l.strip().endswith(";"):
+            cur = ms.setdefault(l.strip(), [])
+            continue
+        if cur is None or "Code:" in l:
+            continue
+        m = re.match(r"\s*\d+: (\w+)(.*)", l)
+        if not m or m.group(1) == "nop":
+            continue
+        cmt = m.group(2).split("//", 1)[1].strip() if "//" in m.group(2) else ""
+        cur.append(m.group(1).replace("ldc_w", "ldc") + " " + cmt.replace(cls.replace(".", "/") + ".", ""))
+    return ms
+def check(ref, cls, method, hook, by_run=()):
+    B, H = methods(ref, cls), methods(mine, cls)
+    if set(B) != set(H):
+        sys.exit("%s: members differ: %s" % (cls, sorted(set(B) ^ set(H))))
+    for k in sorted(B):
+        if B[k] == H[k] or any(o in k for o in by_run):
+            continue
+        if method not in k or "SafetyNotice" not in " ".join(H[k]):
+            sys.exit("%s: stock method differs: %s\n base %s\n mine %s" % (cls, k, B[k], H[k]))
+        rest = hook(H[k])
+        if rest != B[k]:
+            sys.exit("%s: more than the hook differs in %s\n base %s\n mine %s" % (cls, k, B[k], rest))
+    print("   %s: %d members, only %s hooked" % (cls.split(".")[-1], len(B), method))
+def cut_front(code):                      # if (SafetyNotice.hidden(this, n)) return false;
+    return code[6:]
+def cut_and(code):                        # x && !SafetyNotice.onlyPopup()  ->  x
+    i = next(n for n, c in enumerate(code) if "SafetyNotice" in c)
+    return code[:i - 1] + code[i + 5:]
+check(base, "de.vw.mib.asl.framework.internal.diagnosis.config.AccessImpl", "getBoolean", cut_front,
+      by_run=(" getValue(int)", " getByteArray(int)"))   # javac numbers their variables differently: compared by running (AccessCompare)
+check(stageg, "de.vw.mib.asl.internal.carplay.common.PopupHandler", "popupTimerElapsed", cut_and)
+EOF
+
 echo "== check 3: no API that compiles against base.jar but is absent on the J9 runtime"
-scan=$("$JDK/bin/javap" -c -p -classpath "$here/classes" $(cd "$here/classes" && find de/vw/mib/asl/internal/carplay/wcarhmi de/vw/mib/asl/internal/carplay/metalog de/vw/mib/widgets/controller de/vw/mib/bap/mqbab2/telephone de/vw/mib/bap/mqbab2/audiosd -name '*.class' | sed 's/\.class$//; s,/,.,g') \
+scan=$("$JDK/bin/javap" -c -p -classpath "$here/classes" $(cd "$here/classes" && find de/vw/mib/asl/internal/carplay/wcarhmi de/vw/mib/asl/internal/carplay/metalog de/vw/mib/widgets/controller de/vw/mib/bap/mqbab2/telephone de/vw/mib/bap/mqbab2/audiosd de/vw/mib/asl/framework de/vw/mib/asl/internal/carplay/common -name '*.class' | sed 's/\.class$//; s,/,.,g') \
   | grep -E 'java/lang/StringBuilder|java/util/regex|java/util/concurrent|java/util/Formatter|java/lang/String\.(split|format|matches|replaceAll|replaceFirst|contains|isEmpty)|Integer\.valueOf|java/lang/Iterable|java/util/Arrays\.copyOf|java/lang/Enum' || true)
 [ -z "$scan" ] || { echo "$scan"; fail "forbidden API reference(s) above"; }
 echo "   0 forbidden references"
@@ -188,7 +231,7 @@ echo "   jar integrity OK"
 
 echo "== host tests (host JDK 8; base.jar on the classpath supplies the framework types)"
 "$JDK/bin/javac" -nowarn -encoding UTF-8 -classpath "$here/classes:$BASE:${BUNDLES}" -d "$here/out/test" \
-  "$here/test/HostHarness.java" "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/BridgeTest.java" \
+  "$here/test/HostHarness.java" "$here/test/AccessCompare.java" "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/BridgeTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/FeedbackTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/InputTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/metalog/ScrollTest.java" \
@@ -201,6 +244,7 @@ echo "== host tests (host JDK 8; base.jar on the classpath supplies the framewor
 T="$here/out/test/log"; mkdir -p "$T"; pids=""; n=0        # the suites do not share files: run them side by side
 suite() { n=$((n + 1)); "$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" "$@" > "$T/$n" 2>&1 & pids="$pids $!"; }
 suite HostHarness
+suite AccessCompare "$BASE" "$here/classes" "$here/out/test"
 suite de.vw.mib.asl.internal.carplay.wcarhmi.BridgeTest "$here/out/test/bridge"
 suite de.vw.mib.asl.internal.carplay.wcarhmi.FeedbackTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.InputTest
