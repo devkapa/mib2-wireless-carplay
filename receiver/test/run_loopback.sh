@@ -14,11 +14,11 @@ raw = b''.join(b'\\x00' + os.urandom(120 * 3)[:120 * 3] for _ in range(120))
 png = b'\\x89PNG\\r\\n\\x1a\\n' + ch(b'IHDR', struct.pack('>IIBBBBB', 120, 120, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw, 0)[:20000]) + ch(b'IEND', b'')
 open(sys.argv[1], 'wb').write(png)
 " "$tmp/oem.png"
-"$bin" -p $port -s "$tmp" -c 3939 -b 02:00:5e:00:b2:ff -l "$tmp/daemon.log" -S "$tmp/status.txt" -K "$tmp/phones_ram.txt" -Q "$tmp/connect.req" -U "$tmp/input.txt" -Y "$tmp/iap.sock" -J $((port + 11)) -L Volkswagen -O "$tmp/oem.png" -N "$tmp/btclose.req" -g "$tmp/night.txt" -k "$tmp/navreq.txt" -j "$tmp/audreq.txt" &
+"$bin" -p $port -s "$tmp" -c 3939 -b 02:00:5e:00:b2:ff -l "$tmp/daemon.log" -S "$tmp/status.txt" -K "$tmp/phones_ram.txt" -Q "$tmp/connect.req" -U "$tmp/input.txt" -Y "$tmp/iap.sock" -J $((port + 11)) -L Volkswagen -O "$tmp/oem.png" -N "$tmp/btclose.req" -g "$tmp/night.txt" -k "$tmp/navreq.txt" -j "$tmp/audreq.txt" -B "$tmp/btstage.txt" &
 pid=$!
 trap 'kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
 sleep 2
-LOOPBACK_IAP="$tmp/iap.sock" LOOPBACK_INPUT="$tmp/input.txt" LOOPBACK_UDP=$((port + 11)) LOOPBACK_OEM_PNG="$tmp/oem.png" LOOPBACK_STATUS="$tmp/status.txt" LOOPBACK_BTCLOSE="$tmp/btclose.req" LOOPBACK_NIGHT="$tmp/night.txt" LOOPBACK_NAVREQ="$tmp/navreq.txt" LOOPBACK_AUDREQ="$tmp/audreq.txt" python3 "$here/test/loopback_client.py" $port 3939
+LOOPBACK_IAP="$tmp/iap.sock" LOOPBACK_INPUT="$tmp/input.txt" LOOPBACK_UDP=$((port + 11)) LOOPBACK_OEM_PNG="$tmp/oem.png" LOOPBACK_STATUS="$tmp/status.txt" LOOPBACK_BTCLOSE="$tmp/btclose.req" LOOPBACK_NIGHT="$tmp/night.txt" LOOPBACK_NAVREQ="$tmp/navreq.txt" LOOPBACK_AUDREQ="$tmp/audreq.txt" LOOPBACK_BTSTAGE="$tmp/btstage.txt" python3 "$here/test/loopback_client.py" $port 3939
 # second run forces a controller value A with a zero top byte, sent as 383 bytes (the 1-in-256 case)
 SHORT_A=1 LOOPBACK_IAP="$tmp/iap.sock" LOOPBACK_OEM_PNG="$tmp/oem.png" python3 "$here/test/loopback_client.py" $port 3939 | grep -E "transient pair-setup OK"
 fail=0
@@ -48,6 +48,7 @@ for pat in 'transient pair-setup complete' \
            'carplay-input: event stream live on UDP (127.0.0.1)' \
            'touch: T 620 312 1 (seq 3, hmi 1016 ms) -> HID now' \
            'touch: gesture #1 down (610,310) up (625,315) d=(15,5) in 20 ms, 2 move(s), max gap 8 ms, 0 lost so far' \
+           'bt stage BT_WIFI arrived late: the session is already up' \
            'auth FAILED' \
            'aux screen-data(110) port [0-9]*: phone connected' \
            'STATUS hmi=CONNECTED' 'TLV error reply state=4 error=2' 'A 383 bytes (left-padded to 384)'; do

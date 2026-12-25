@@ -522,6 +522,8 @@ static void btstage_poll(long now)
                          !strcmp(b, "BT_WIFI") ? "Wi-Fi credentials sent to the phone" : 0;
     if (!detail) return;
     u32 i = 0; for (; b[i] && i + 1 < sizeof(seen); i++) seen[i] = b[i]; seen[i] = 0;
+    /* the shell passes these on with a delay: a notice that arrives after the session is up must not take its stage back */
+    if (any_session()) { wlog("bt stage %s arrived late: the session is already up - stage %d kept\n", seen, g_stage); return; }
     set_state(-1, seen, detail);
 }
 static void mdns_event(const char *state, const char *detail) { set_state(-1, state, detail); }

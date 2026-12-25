@@ -348,6 +348,14 @@ if bcp:
         time.sleep(0.05)
     assert os.path.exists(bcp), 'D-078: no iAP2 Bluetooth close request after disableBluetooth'
     print('disableBluetooth: close request for libbtiap written (D-078)')
+# D-114: the shell's "Wi-Fi details sent" notice can arrive after the session is up; it must not take the session's stage back
+bts = os.environ.get('LOOPBACK_BTSTAGE')
+if bts and stp:
+    with open(bts, 'w') as f: f.write('BT_WIFI\n')
+    time.sleep(2.5)                                    # the daemon looks at the file once a second
+    t = open(stp).read(); g = int(t.split('\nstage=')[1].split('\n')[0])
+    assert g >= 7, 'D-114: a late BT_WIFI set the stage to %d while the session is up' % g
+    print('late Bluetooth notice: stage %d kept' % g)
 # event channel: one sealed request from the phone must come back as a sealed 200 with its CSeq
 ev = socket.create_connection((HOST, r1['eventPort']))
 ev_w, ev_r = ev_keys(c5.shared)
