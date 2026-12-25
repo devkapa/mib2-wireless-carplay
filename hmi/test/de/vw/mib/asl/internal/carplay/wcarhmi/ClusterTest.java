@@ -164,6 +164,8 @@ public class ClusterTest {
         WcarHmiBridge.writeSmall(WcarTel.PATH, tel + "version=iap2btd-tel-1\n");
         WcarTel.tick(true, l);
         check(WcarTel.dial("+61 400 000 001") && WcarHmiBridge.readSmall(WcarTel.REQ).indexOf("\nop=dial\nnum=+61400000001\nversion=1\n") > 0, "dial request");
+        WcarHmiBridge.writeLog(null);                            // D-112: this thread only queues
+        check(WcarHmiBridge.readSmall(WcarHmiBridge.RAMLOG).indexOf("tel: dial from the cluster") > 0, "the request is logged");
         check(WcarHmiBridge.readSmall(WcarHmiBridge.RAMLOG).indexOf("61400") < 0, "no number in the log");
 
         // D-100: battery, missed calls, favourites
@@ -189,6 +191,7 @@ public class ClusterTest {
         check(WcarTel.missed() == 2 && WcarTel.favourites().length == 6 && WcarTel.favourites()[1][0].equals("Fav1")
                 && WcarTel.favourites()[1][1].equals("0400000101"), "two calls missed on the way; favourites, without the one that is no number");
         stages();
+        WcarHmiBridge.writeLog(null);
         check(log.indexOf("0400000") < 0 && WcarHmiBridge.readSmall(WcarHmiBridge.RAMLOG).indexOf("0400000") < 0, "no number in the log");
 
         // the factory: ours in a session, stock-identical outside one

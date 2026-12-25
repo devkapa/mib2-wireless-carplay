@@ -10,6 +10,8 @@ import java.io.PrintWriter;
  */
 public final class MetaLogSink {
     private static final String LOG_PATH = "/fs/sda0/carplaymeta.log";
+    private static final LogQueue QUEUE = new LogQueue();
+    private static final Object FILE = new Object();   // D-112: taken by our lowest-priority threads only
     private static PrintWriter writer;
     private static boolean tried;
     private static long lines;
@@ -17,8 +19,41 @@ public final class MetaLogSink {
     private MetaLogSink() {
     }
 
-    public static synchronized void log(String message) {
-        String line = "[CPML " + System.currentTimeMillis() + "] " + message;
+    /** D-112: an HMI thread only queues its line; the scroll thread writes it (LogQueue says why). */
+    public static void log(String message) {
+        try {
+            String line = "[CPML " + System.currentTimeMillis() + "] " + message;
+            if (LogQueue.mayWrite()) {
+                synchronized (FILE) {
+                    drain();
+                    write(line);
+                }
+            } else {
+                QUEUE.put(line);
+            }
+        } catch (Throwable t) {
+            // logging must never throw into the HMI
+        }
+    }
+
+    /** Writes the queued lines. Lowest-priority threads only. */
+    public static void writeQueued() {
+        if (QUEUE.isEmpty()) {
+            return;
+        }
+        synchronized (FILE) {
+            drain();
+        }
+    }
+
+    private static void drain() {
+        String s;
+        while ((s = QUEUE.take()) != null) {
+            write(s);
+        }
+    }
+
+    private static void write(String line) {
         try {
             if (!tried) {
                 tried = true;

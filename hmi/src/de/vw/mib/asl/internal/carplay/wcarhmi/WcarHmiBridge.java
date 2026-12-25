@@ -5,6 +5,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.PrintWriter;
+import de.vw.mib.asl.internal.carplay.metalog.LogQueue;
 
 /**
  * Stage H v2 entry point. Started reflectively from the stage-G CarPlayMetaLog.attach() (already inside the
@@ -180,16 +181,45 @@ public final class WcarHmiBridge implements Runnable {
         }
     }
 
-    /** RAM log (survives a read-only SD at HMI start; the SD custom script copies it). Never throws. */
-    static synchronized void log(String msg) {
+    private static final LogQueue LOG_QUEUE = new LogQueue();
+    private static final Object LOG_FILE = new Object();   // D-112: taken by our lowest-priority threads only
+
+    /** RAM log (survives a read-only SD at HMI start; the SD custom script copies it). Never throws, and never lets an HMI thread
+     *  wait (D-112): those only queue the line, the poll thread writes it within a second. */
+    static void log(String msg) {
         try {
-            File f = new File(RAMLOG);
-            boolean append = !f.exists() || f.length() < RAMLOG_MAX;
-            PrintWriter w = new PrintWriter(new FileWriter(RAMLOG, append));
-            w.println("[WCARHMI " + System.currentTimeMillis() + "] " + msg);
-            w.close();
+            String line = "[WCARHMI " + System.currentTimeMillis() + "] " + msg;
+            if (LogQueue.mayWrite()) {
+                writeLog(line);
+            } else {
+                LOG_QUEUE.put(line);
+            }
         } catch (Throwable t) {
             // logging must never throw into the HMI
+        }
+    }
+
+    /** Writes what the HMI threads queued, then the given line (may be null). Lowest-priority threads only. */
+    static void writeLog(String line) {
+        if (line == null && LOG_QUEUE.isEmpty()) {
+            return;
+        }
+        synchronized (LOG_FILE) {
+            try {
+                File f = new File(RAMLOG);
+                boolean append = !f.exists() || f.length() < RAMLOG_MAX;
+                PrintWriter w = new PrintWriter(new FileWriter(RAMLOG, append));
+                String s;
+                while ((s = LOG_QUEUE.take()) != null) {
+                    w.println(s);
+                }
+                if (line != null) {
+                    w.println(line);
+                }
+                w.close();
+            } catch (Throwable t) {
+                // logging must never throw into the HMI
+            }
         }
     }
 
@@ -249,6 +279,7 @@ public final class WcarHmiBridge implements Runnable {
             while (true) {
                 try {
                     Thread.sleep(POLL_MS);
+                    writeLog(null);                  // D-112: the HMI threads' lines
                     long now = System.currentTimeMillis();
                     if (now - this.lastMarkerCheck >= MARKER_RECHECK_MS || now < this.lastMarkerCheck) {
                         this.lastMarkerCheck = now;

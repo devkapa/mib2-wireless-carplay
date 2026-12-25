@@ -92,6 +92,7 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
                         long ms = clusterScrollMs();
                         try {
                             Thread.sleep(ms < 150L ? 150L : ms);
+                            MetaLogSink.writeQueued();
                             CarPlayMetaLog.this.scrollTick();
                         } catch (Throwable e) {
                             MetaLogSink.log("scroll tick failed: " + e);

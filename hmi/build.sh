@@ -73,7 +73,9 @@ allowed = {"de/vw/mib/asl/internal/carplay/metalog/CarPlayMetaLog.class",
            # WS3: the radio/CarPlay cluster-text scroller windows rows inside this BAP shadow
            "de/vw/mib/bap/mqbab2/audiosd/functions/CurrentStationInfo.class",
            # D-107: the "for your own safety" message no longer blackens CarPlay (check 2c: one method differs)
-           "de/vw/mib/asl/internal/carplay/common/PopupHandler.class"}
+           "de/vw/mib/asl/internal/carplay/common/PopupHandler.class",
+           # D-112: our own logger: HMI threads only queue their lines (LogStallTest)
+           "de/vw/mib/asl/internal/carplay/metalog/MetaLogSink.class"}
 if missing:
     sys.exit("stage-G classes missing: %s" % missing)
 for c in sorted(set(changed) - allowed):
@@ -104,6 +106,7 @@ SHADOW_D107 = "de/vw/mib/asl/framework/internal/diagnosis/config/AccessImpl.clas
 def added_ok(a):
     return a.startswith("de/vw/mib/asl/internal/carplay/wcarhmi/") \
         or a.startswith("de/vw/mib/asl/internal/carplay/metalog/CarPlayMetaLog$") \
+        or a == "de/vw/mib/asl/internal/carplay/metalog/LogQueue.class" \
         or a == SHADOW_D069 \
         or a == SHADOW_D107 \
         or a == SHADOW_D100 \
@@ -240,6 +243,7 @@ echo "== host tests (host JDK 8; base.jar on the classpath supplies the framewor
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/AudioFocusTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/DisplayProbeTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/PresetProbe.java" \
+  "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/LogStallTest.java" \
   "$here/test/de/vw/mib/asl/internal/carplay/wcarhmi/ClusterTest.java"
 T="$here/out/test/log"; mkdir -p "$T"; pids=""; n=0        # the suites do not share files: run them side by side
 suite() { n=$((n + 1)); "$JDK/bin/java" -classpath "$here/out/test:$here/classes:$BASE:${BUNDLES}" "$@" > "$T/$n" 2>&1 & pids="$pids $!"; }
@@ -253,6 +257,7 @@ suite de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectTextTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.AppConnectListTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.AudioFocusTest
 suite de.vw.mib.asl.internal.carplay.wcarhmi.DisplayProbeTest
+suite de.vw.mib.asl.internal.carplay.wcarhmi.LogStallTest "$here/out/test/stall"
 suite de.vw.mib.asl.internal.carplay.wcarhmi.ClusterTest "$here/out/test/cluster" "$BASE"
 bad=0; k=0
 for p in $pids; do k=$((k + 1)); wait "$p" || bad=1; cat "$T/$k"; done
