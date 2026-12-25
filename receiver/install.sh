@@ -1005,7 +1005,7 @@ if [ "${W2_IAP2BTD:-0}" = 1 ]; then
     log "iap2btd: skipped - car BT address unknown (identification would carry 00:00:00:00:00:00); set W2_BTMAC"
   elif [ "$BTIAP_ARMED" = 1 ] && [ -x "$W2/iap2btd" ]; then
     # Pre-seed the MFi guard CLOSED before the daemon can run: iap2btd is fail-closed and will
-    # refuse to touch /dev/i2c8 until the monitor's first poll_tick affirmatively sees mm-ipod
+    # refuse to touch /dev/i2c8 until guard_check (D-111, below) affirmatively sees mm-ipod
     # absent and writes "0". This removes the old startup window (absent file used to mean "proceed").
     echo 1 > "$SHMEM/wcar_mmipod" 2>/dev/null
     # simplified flow (D-058): iap2btd declares 4300/4301 and answers the phone's CarPlayAvailability
@@ -1086,6 +1086,25 @@ snapshot() {   # $1 = tag; process table excerpt, hotspot interface + its client
 # Each mm-ipod instance gets its own SD copy of the stock iAP2 log, refreshed every POLL seconds while it lives;
 # every process change, hotspot client change and notable iAP2 message is a timestamped line in events.txt.
 POLL="${W2_POLL:-3}"
+# D-111: the same mm-ipod check from the moment iap2btd runs, not only from the first poll_tick (30 s later in the emulator:
+# receiver start, screens, diagnostics) - a phone that connects early waited for it. It repeats until poll_tick takes over, so
+# a cable plugged in meanwhile closes the guard again. The guard opens only when the process list was really read and has no mm-ipod.
+GWTMP="$SHMEM/wcar_guard.tmp"
+guard_check() {
+  pidin arg > "$GWTMP" 2>/dev/null; g=1
+  [ -s "$GWTMP" ] && ! grep -q 'mm-ipod' "$GWTMP" && g=0
+  echo "$g" > "$SHMEM/wcar_mmipod" 2>/dev/null
+}
+GWPID=""
+for f in "$W2/iap2btd.pid" "$W2/iap2btd_tun.pid"; do
+  [ -z "$GWPID" ] && [ -f "$f" ] && { [ "${W2_IAP2BTD:-0}" = 1 ] || [ "${W2_IAP2AIR:-0}" = 1 ]; } && read gp < "$f" && [ -n "$gp" ] && kill -0 "$gp" 2>/dev/null || continue
+  ( while kill -0 "$gp" 2>/dev/null; do guard_check; sleep "$POLL"; done ) &
+  GWPID=$!; log "mm-ipod guard: checked every ${POLL}s from now on"
+done
+guard_takeover() {   # poll_tick does the check from here on
+  [ -n "$GWPID" ] || return 0
+  kill "$GWPID" 2>/dev/null; wait "$GWPID" 2>/dev/null; GWPID=""; rm -f "$GWTMP"
+}
 PTMP="${W2_PTMP:-/dev/shmem/wcar_pidin.txt}"
 pids_of() {   # space-separated pids of processes matching $1 (no subshell pipeline, no printf)
   pidin arg 2>/dev/null | grep "$1" > "$PTMP" 2>/dev/null
@@ -1187,6 +1206,7 @@ poll_tick() {
   new=$(pids_of '[m]m-ipod'); [ "$new" != "$IPOD" ] && { ev "mm-ipod: '$IPOD' -> '$new'"; IPOD="$new"; changed=1; }
   # mm-ipod guard for iap2btd's MFi ops (the chip belongs to the stock driver while it runs) - both instances
   if [ "${W2_IAP2BTD:-0}" = 1 ] || [ "${W2_IAP2AIR:-0}" = 1 ]; then
+    guard_takeover
     if [ -n "$IPOD" ]; then echo 1 > "$SHMEM/wcar_mmipod" 2>/dev/null; else echo 0 > "$SHMEM/wcar_mmipod" 2>/dev/null; fi
   fi
   new=$(pids_of '[m]dnsd');   [ "$new" != "$MDNS" ] && { ev "mdnsd: '$MDNS' -> '$new'"; MDNS="$new"; changed=1; }

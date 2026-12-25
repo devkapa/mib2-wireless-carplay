@@ -104,7 +104,7 @@ rm -f "$SHMEM/wcar_rgw.txt" "$SHMEM/wcar_rgw.txt.tmp"
 BTIAP_RESTART=0
 if [ -f "$SHMEM/btiap.active" ] || [ -d "$ESOBIN/PhoneCustomer" ] || [ -e "$ESOBIN/PhoneCustomer/btstack" ]; then
   [ -f "$SHMEM/btiap.log" ] && cp "$SHMEM/btiap.log" "$W2/btiap.log" 2>/dev/null
-  rm -f "$SHMEM/btiap.active" "$SHMEM/btiap.discoverable" "$SHMEM/btiap.connect" "$SHMEM/wcar_btconnect.req" "$SHMEM/wcar_mmipod"
+  rm -f "$SHMEM/btiap.active" "$SHMEM/btiap.discoverable" "$SHMEM/btiap.connect" "$SHMEM/wcar_btconnect.req" "$SHMEM/wcar_mmipod" "$SHMEM/wcar_guard.tmp"
   # remove the directory overlay (v2.4) and, defensively, the file-level overlays (v2.3 form)
   [ -x "$W2/pmlink" ] && "$W2/pmlink" del "$ESOBIN/PhoneCustomer" >> "$LOG" 2>&1
   [ -x "$W2/pmlink" ] && "$W2/pmlink" del "$ESOBIN/PhoneCustomer/btstack" >> "$LOG" 2>&1
