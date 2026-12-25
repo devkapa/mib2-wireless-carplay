@@ -281,6 +281,9 @@ enum {
 typedef struct {
     void *user;
     void (*tx)(void *user, const uint8_t *data, size_t len);
+    /* IAP2_MFI_HELD = not now, the chip was not touched (the stock driver may still own it): the engine asks again from
+     * its tick until it answers (D-110). Any other value <= 0 is final. */
+#define IAP2_MFI_HELD (-2)
     /* MFi coprocessor: return length or <0. On the unit this is the ACP register protocol on /dev/i2cmfi. */
     int  (*mfi_cert)(void *user, uint8_t *out, size_t cap);
     int  (*mfi_sign)(void *user, const uint8_t *challenge, size_t n, uint8_t *out, size_t cap);
@@ -310,6 +313,10 @@ typedef struct {
     uint8_t phone_mac[6];
     int have_phone_mac;
     uint32_t now;                  /* time of the call currently being processed */
+    int mfi_wait;                  /* D-110: the phone's request still to be answered: 1 certificate, 2 challenge, 0 none */
+    uint32_t t_mfi, t_mfi0;        /* last try, first refusal */
+    uint8_t mfi_chal[128];
+    size_t mfi_chal_n;
     int start_pending;             /* simplified flow: 4301 waiting for the AP to be ready */
     uint32_t t_start, t_start0;
     iap2_np np;                    /* D-073 */

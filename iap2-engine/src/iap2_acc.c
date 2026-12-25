@@ -198,11 +198,26 @@ static void send_ident(iap2_acc *a)
     }
 }
 
+/* D-110: at the unit's start the chip is off limits until the monitor has seen that the stock driver is absent. A phone that
+ * asks in that time was left without an answer for good. Its request is kept and tried again from the tick. */
+enum { MFI_NONE = 0, MFI_CERT, MFI_CHAL };
+static void mfi_hold(iap2_acc *a, int what)
+{
+    if (a->mfi_wait != what) {
+        a->mfi_wait = what;
+        a->t_mfi0 = a->now;
+        lg(a, "mfi: chip not free yet, the phone's request is kept");
+    }
+    a->t_mfi = a->now;
+}
+
 static void send_cert(iap2_acc *a)
 {
     uint8_t buf[IAP2_TX_MAX], cert[IAP2_TX_MAX];
     csm_w w;
     int n = a->ops.mfi_cert ? a->ops.mfi_cert(a->ops.user, cert, sizeof(cert) - 12) : -1;
+    if (n == IAP2_MFI_HELD) { mfi_hold(a, MFI_CERT); return; }
+    a->mfi_wait = MFI_NONE;
     if (n <= 0) { ev(a, IAP2_EV_ERROR, "mfi certificate unavailable"); return; }
     csm_begin(&w, buf, sizeof(buf), M_AUTH_CERT);
     csm_bytes(&w, 0, cert, (size_t)n);
@@ -214,10 +229,26 @@ static void send_signature(iap2_acc *a, const uint8_t *chal, size_t cn)
     uint8_t buf[IAP2_TX_MAX], sig[256];
     csm_w w;
     int n = a->ops.mfi_sign ? a->ops.mfi_sign(a->ops.user, chal, cn, sig, sizeof(sig)) : -1;
+    if (n == IAP2_MFI_HELD && cn <= sizeof(a->mfi_chal)) {
+        if (chal != a->mfi_chal) { memcpy(a->mfi_chal, chal, cn); a->mfi_chal_n = cn; }
+        mfi_hold(a, MFI_CHAL);
+        return;
+    }
+    a->mfi_wait = MFI_NONE;
     if (n <= 0) { ev(a, IAP2_EV_ERROR, "mfi signature failed"); return; }
     csm_begin(&w, buf, sizeof(buf), M_AUTH_RESP);
     csm_bytes(&w, 0, sig, (size_t)n);
     send_csm(a, &w);
+}
+
+static void mfi_tick(iap2_acc *a)
+{
+    if (!a->mfi_wait || (int32_t)(a->now - a->t_mfi) < 500) return;
+    if ((int32_t)(a->now - a->t_mfi0) >= 120000) {
+        a->mfi_wait = MFI_NONE;
+        ev(a, IAP2_EV_ERROR, "mfi chip not free after 120 s; authentication abandoned");
+    } else if (a->mfi_wait == MFI_CERT) send_cert(a);
+    else send_signature(a, a->mfi_chal, a->mfi_chal_n);
 }
 
 static void send_power_subscription(iap2_acc *a)
@@ -954,8 +985,9 @@ static void on_msg(void *user, uint8_t sess, const uint8_t *pl, size_t n)
         case M_START_IDENT: lg(a, "1D00 StartIdentification"); a->ident_tries = 0; send_ident(a); break;
         case M_IDENT_OK: a->ident_accepted = 1; ev(a, IAP2_EV_IDENT_ACCEPTED, "1D02 accepted"); break;
         case M_IDENT_REJ: on_ident_rejected(a, &m); break;
-        case M_AUTH_REQ_CERT: lg(a, "AA00 certificate requested"); send_cert(a); break;
+        case M_AUTH_REQ_CERT: lg(a, "AA00 certificate requested"); a->mfi_wait = MFI_NONE; send_cert(a); break;
         case M_AUTH_REQ_CHAL:
+            a->mfi_wait = MFI_NONE;
             if (csm_find(m.params, m.plen, 0, &c) == 0) send_signature(a, c.val, c.len);
             else ev(a, IAP2_EV_ERROR, "AA02 without challenge");
             break;
@@ -969,7 +1001,7 @@ static void on_msg(void *user, uint8_t sess, const uint8_t *pl, size_t n)
             if (comm_declared(a)) send_comm_subscription(a);
             if (tel_declared(a)) send_tel_subscription(a);
             break;
-        case M_AUTH_FAIL: ev(a, IAP2_EV_AUTH_FAIL, "AA04 authentication failed"); break;
+        case M_AUTH_FAIL: a->mfi_wait = MFI_NONE; ev(a, IAP2_EV_AUTH_FAIL, "AA04 authentication failed"); break;
         case M_WIFI_REQ: ev(a, IAP2_EV_WIFI_REQUESTED, "5702 wifi configuration requested"); send_wifi(a); break;
         case M_WCP_UPDATE: {
             char s[40] = "4E0D status=";
@@ -1030,7 +1062,7 @@ static void on_msg(void *user, uint8_t sess, const uint8_t *pl, size_t n)
 static void on_up(void *user)
 {
     iap2_acc *a = (iap2_acc *)user;
-    a->ident_sent = a->ident_accepted = a->authed = a->offered = a->start_sent = a->start_pending = 0;
+    a->ident_sent = a->ident_accepted = a->authed = a->offered = a->start_sent = a->start_pending = a->mfi_wait = 0;
     a->ident_excluded = 0;
     a->ident_tries = 0;
     a->wcp_status = -1;
@@ -1050,6 +1082,7 @@ static void on_down(void *user, int reason)
     comm_clear(a);                       /* D-090: nor a stale carrier name */
     tel_clear(a);
     a->loc_mask = 0;
+    a->mfi_wait = 0;
     ev(a, IAP2_EV_LINK_DOWN, reason == IAP2_DOWN_RETX ? "link down: retransmissions exhausted"
                              : reason == IAP2_DOWN_RST ? "link down: RST" : "link down");
 }
@@ -1109,6 +1142,7 @@ void iap2_acc_tick(iap2_acc *a, uint32_t now)
 {
     a->now = now;
     iap2_link_tick(&a->link, now);
+    mfi_tick(a);
     loc_tick(a);
     tel_tick(a);
     if (a->start_pending && (int32_t)(now - a->t_start) >= 500) {

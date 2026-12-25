@@ -545,10 +545,10 @@ int main(void)
         }
     }
 
-    /* T2/T3/T4: guard cleared -> full flow */
+    /* T2/T3/T4: the guard opens 1 s after the phone came (D-110) -> full flow on the same link, no chip access before */
     mock_reset();
     snprintf(log_path, sizeof log_path, "%s/iap2btd2.log", dir);
-    write_file_str(guard_path, "0\n");
+    write_file_str(guard_path, "1\n");
     {
         unlink(g_bridge_path);
         int lst = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -561,7 +561,7 @@ int main(void)
         int log_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         g_log_fd = log_fd;
         pthread_t th;
-        g_run_ms = 3000;
+        g_run_ms = 4500;
         pthread_create(&th, 0, daemon_thread, 0);
         int cfd = accept(lst, 0, 0);
         CHECK(cfd >= 0);
@@ -576,7 +576,10 @@ int main(void)
         lc.tx = phone_send_raw; lc.on_msg = p_msg; lc.on_up = p_up; lc.on_down = p_down; lc.log = p_log;
         lc.user = &ph;
         iap2_link_init(&ph.l, &lc, (uint32_t)now_ms());
-        pump(&ph, 3100);
+        pump(&ph, 1000);
+        CHECK(!ph.cert_ok && mock_seq[0] == 0);
+        write_file_str(guard_path, "0\n");
+        pump(&ph, 3600);
         CHECK(ph.cert_ok);
         CHECK(ph.sig_ok);
         CHECK(ph.auth_done);

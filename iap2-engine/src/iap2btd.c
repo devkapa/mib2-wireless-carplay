@@ -285,13 +285,22 @@ static void mfi_op_end(struct btd *b)
     if (b->acp->fd >= 0 && b->acp->use_lock) (void)acp_bus(b->acp, 0);
 }
 
+/* D-110: the engine asks again every 500 ms while the guard is closed: one log line per wait, not one per try */
+static int mfi_held(struct btd *b)
+{
+    if (!b->mfi_held) lg(b, "mfi: blocked, stock mm-ipod running (guard)");
+    b->mfi_held = 1;
+    return IAP2_MFI_HELD;
+}
+
 static int op_mfi_cert(void *user, u8 *out, size_t cap)
 {
     struct btd *b = (struct btd *)user;
-    if (mmipod_running(b)) { lg(b, "mfi: blocked, stock mm-ipod running (guard)"); return -1; }
+    if (mmipod_running(b)) return mfi_held(b);
+    b->mfi_held = 0;
     mfi_lock_take(b);
     if (mfi_op_begin(b) != 0) { mfi_lock_give(b); return -1; }
-    if (mmipod_running(b)) { mfi_op_end(b); mfi_lock_give(b); lg(b, "mfi: blocked (stock mm-ipod appeared after bus lock), backing off"); return -1; }
+    if (mmipod_running(b)) { mfi_op_end(b); mfi_lock_give(b); lg(b, "mfi: blocked (stock mm-ipod appeared after bus lock), backing off"); return IAP2_MFI_HELD; }
     int rc = -1;
     u8 len2[2];
     if (acp_read_reg(b->acp, ACP_REG_CERTLEN, len2, 2) != 0) { BLOG("mfi: REG30 read failed (devctl rc=%d)\n", b->acp->last_rc); goto out; }
@@ -322,10 +331,11 @@ out:
 static int op_mfi_sign(void *user, const u8 *chal, size_t n, u8 *out, size_t cap)
 {
     struct btd *b = (struct btd *)user;
-    if (mmipod_running(b)) { lg(b, "mfi: blocked, stock mm-ipod running (guard)"); return -1; }
+    if (mmipod_running(b)) return mfi_held(b);
+    b->mfi_held = 0;
     mfi_lock_take(b);
     if (mfi_op_begin(b) != 0) { mfi_lock_give(b); return -1; }
-    if (mmipod_running(b)) { mfi_op_end(b); mfi_lock_give(b); lg(b, "mfi: blocked (stock mm-ipod appeared after bus lock), backing off"); return -1; }
+    if (mmipod_running(b)) { mfi_op_end(b); mfi_lock_give(b); lg(b, "mfi: blocked (stock mm-ipod appeared after bus lock), backing off"); return IAP2_MFI_HELD; }
     int rc = -1;
     if (n > ACP_CHUNK) { lg(b, "mfi: challenge too long"); goto out; }
     {

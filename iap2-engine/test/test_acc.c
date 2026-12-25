@@ -267,17 +267,21 @@ static void p_rx(void *u, const uint8_t *d, size_t n) { phone *p = (phone *)u; i
 
 static void c_tx(void *u, const uint8_t *d, size_t n) { car *c = (car *)u; chan_send(c->out, d, n); }
 static void c_rx(void *u, const uint8_t *d, size_t n) { car *c = (car *)u; iap2_acc_feed(&c->a, d, n, *c->clock); }
+static uint32_t g_cert_free, g_sign_free;    /* D-110: the chip may be used from this time on (0 = always) */
+static int g_mfi_final, g_mfi_tries;
 static int c_cert(void *u, uint8_t *o, size_t cap)
 {
     size_t i, n = 918 > cap ? cap : 918;
-    (void)u;
+    g_mfi_tries++;
+    if (g_mfi_final) return -1;
+    if (*((car *)u)->clock < g_cert_free) return IAP2_MFI_HELD;
     for (i = 0; i < n; i++) o[i] = (uint8_t)(i * 13);
     o[0] = 0x30; o[1] = 0x82;
     return (int)n;
 }
 static int c_sign(void *u, const uint8_t *ch, size_t n, uint8_t *o, size_t cap)
 {
-    (void)u;
+    if (*((car *)u)->clock < g_sign_free) return IAP2_MFI_HELD;
     if (cap < 128) return -1;
     fake_sign(ch, n, o, 128);
     return 128;
@@ -925,8 +929,53 @@ static void nmea_vectors(void)
     CHECK(!iap2_nmea_ok("GPGSV,1,1,00*79", 15));
 }
 
+/* D-110: the chip is held when the phone asks. The kept request is answered once it is free; it ends with the link or
+ * after 120 s; a final refusal is not repeated. */
+static void run_held(void)
+{
+    int k;
+    for (k = 0; k < 4; k++) {    /* 0 never free, 1 link lost while waiting, 2 final refusal, 3 a new link after 1 */
+        uint32_t clock = 5000, t;
+        chan c2p, p2c;
+        car *C = (car *)calloc(1, sizeof(car));
+        phone *P = (phone *)calloc(1, sizeof(phone));
+        iap2_acc_cfg cfg; iap2_acc_ops ops; iap2_link_cfg lc;
+        printf("[chip held, case %d]\n", k);
+        chan_init(&c2p, &clock); chan_init(&p2c, &clock);
+        C->out = &c2p; C->clock = &clock; P->out = &p2c; P->clock = &clock;
+        memset(&cfg, 0, sizeof cfg); strcpy(cfg.name, "Test Car"); strcpy(cfg.wcp_comp_name, TEST_SSID); cfg.wcp_comp_id = 1;
+        memset(&ops, 0, sizeof ops);
+        ops.user = C; ops.tx = c_tx; ops.mfi_cert = c_cert; ops.mfi_sign = c_sign; ops.wifi_get = c_wifi; ops.start_get = c_start;
+        ops.event = c_event; ops.log = c_logf;
+        g_mfi_tries = 0; g_mfi_final = k == 2; g_cert_free = k == 2 ? 0 : 0xFFFFFFFFu; g_sign_free = 0;
+        iap2_acc_init(&C->a, &cfg, &ops, 1, clock);
+        memset(&lc, 0, sizeof lc); lc.init_seq = 0x77; iap2_default_params(&lc.params);
+        lc.params.max_out = 0x7F; lc.params.retx_ms = 400; lc.params.ack_ms = 30; lc.params.max_ack = 1; lc.params.max_retx = 30;
+        lc.user = P; lc.tx = p_tx; lc.on_up = p_up; lc.on_msg = p_msg;
+        iap2_link_init(&P->l, &lc, clock);
+        for (t = 0; t < 130000; t += 5) {
+            clock += 5;
+            chan_deliver(&c2p, p_rx, P); chan_deliver(&p2c, c_rx, C);
+            iap2_acc_tick(&C->a, clock); iap2_link_tick(&P->l, clock);
+            if ((k == 1 || k == 3) && t == 10000) { CHECK(C->a.mfi_wait == 1 && !has_ev(C, IAP2_EV_ERROR)); C->a.link.cfg.on_down(&C->a, IAP2_DOWN_RST); }
+            if (k == 3 && t == 12000) { g_cert_free = 0; C->a.link.cfg.on_up(&C->a); }
+        }
+        CHECK(!P->cert_ok && !C->a.authed && C->a.mfi_wait == 0);
+        if (k == 0) CHECK(g_mfi_tries >= 230 && g_mfi_tries <= 241 && strstr(C->log, "not free after 120 s") != 0);
+        if (k == 1 || k == 3) CHECK(g_mfi_tries >= 18 && g_mfi_tries <= 21 && strstr(C->log, "not free after 120 s") == 0);
+        if (k == 2) CHECK(g_mfi_tries == 1 && strstr(C->log, "certificate unavailable") != 0);
+        chan_free(&c2p); chan_free(&p2c); free(C); free(P);
+    }
+    g_mfi_final = 0; g_cert_free = g_sign_free = 0;
+}
+
 int main(void)
 {
+    g_cert_free = 5000 + 9000; run("chip free 9 s after the start: certificate late", 1, 0, 0, 0, 31);
+    g_cert_free = 0; g_sign_free = 5000 + 7000; run("chip held between certificate and challenge", 0, 0, 0, 0, 32);
+    g_cert_free = 5000 + 4000; g_sign_free = 5000 + 8000; run("both late over a lossy link", 1, 0, 0, 15, 33);
+    g_cert_free = g_sign_free = 0;
+    run_held();
     run("classic flow", 0, 0, 0, 0, 11);
     run("classic flow, location rejected", 0, 1, 0, 0, 12);
     run("simplified flow, AP late", 1, 0, 0, 0, 13);

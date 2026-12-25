@@ -27,6 +27,7 @@ struct btd {
     /* --tunnel: iAP2 over the CarPlay iAP DataStream (wcard_v2's relay socket) instead of Bluetooth */
     int tunnel;
     int mfi_locked;        /* we hold cfg.mfi_lock right now */
+    int mfi_held;                        /* D-110: the closed guard is already in the log */
     unsigned int ev_mask;  /* seen engine events (1 << ev) */
     /* "wcar-status/2" producer state (stage-H design 3.2/3.3): --status/--run */
     char status_path[96];
