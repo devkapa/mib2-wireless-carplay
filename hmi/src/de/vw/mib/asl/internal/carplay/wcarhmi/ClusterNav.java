@@ -28,6 +28,8 @@ final class ClusterNav {
     static final int THEN_WITHIN_M = 300;          // the turn after next, when it follows this closely
     static final long EMPTY_KEEP_MS = 3000L;       // the phone sends an empty turn list every few seconds and on a reroute
 
+    static final long REROUTE_KEEP_MS = 10000L;    // D-125: iOS reports 5 (rerouting), then 0, then the new route
+
     /** where the decisions go: the car, or a recorder in the host test */
     interface Out {
         boolean carGuiding();
@@ -67,6 +69,7 @@ final class ClusterNav {
     private boolean leftTraffic;                    // the phone does not send the side with every turn
     private long lastTurnAt;
     private String said = "";
+    private long rerouteAt = -1L;
     private boolean wired;                          // which session the shown directions belong to
     private int held;
 
@@ -101,7 +104,15 @@ final class ClusterNav {
             return;                                 // the file is being rewritten: look again next second
         }
         boolean car = this.out.carGuiding();
-        boolean want = enabled && r != null && r.guiding() && !car && (this.shown != null || r.hasTurn());
+        if (r != null && r.live && r.state == 5) {
+            this.rerouteAt = now;
+        } else if (r == null || !r.live || r.state != 0) {
+            this.rerouteAt = -1L;
+        }
+        // a 0 right after "rerouting" is not the end of the route: the old turn goes (decide), the screen stays
+        boolean between = r != null && r.live && r.state == 0 && this.shown != null && this.rerouteAt >= 0L
+                && now >= this.rerouteAt && now - this.rerouteAt < REROUTE_KEEP_MS;
+        boolean want = enabled && r != null && (r.guiding() || between) && !car && (this.shown != null || r.hasTurn());
         if (!want) {
             String why = !enabled ? "session over or switched off" : car ? "the car's own navigation guides"
                     : r != null && r.guiding() ? "the app sends no turns" : "no route";

@@ -198,7 +198,7 @@ typedef struct {
 /* D-079 route guidance (0x5201 RouteGuidanceUpdate + 0x5202 RouteGuidanceManeuverUpdate), merged across partial
  * updates (FACT-UPSTREAM LIVI iap2-csm route_guidance.rs / livi-core events.rs; mib2q-carplay-rgi rgd_tlv.h). Nothing
  * names Apple Maps: whichever CarPlay navigation app iOS forwards appears here, its SourceName in app. -1 = not sent. */
-#define IAP2_RG_MAN 8
+#define IAP2_RG_MAN 256           /* D-125: iOS sends every turn of the route at once and names the current one by index */
 #define IAP2_RG_NOANGLE (-32768)
 typedef struct {
     int      idx;                 /* maneuver index, -1 = free slot */
@@ -210,7 +210,8 @@ typedef struct {
 } iap2_rg_man;
 /* D-100 LaneGuidanceInfo (0x5204): sets of lanes sent ahead, each under an index; 0x5201 16 names the current one and
  * 18 says whether to show it (FACT-UPSTREAM elibosley/mib2-carplay-cluster docs, an Apple Maps capture) */
-#define IAP2_LANE_SETS 8
+#define IAP2_LANE_SETS 64         /* D-125: kept here (iOS sends the lanes of the whole route too) */
+#define IAP2_LANE_CAP  8          /* told to the phone, as before (lanes were right in the car) */
 #define IAP2_LANES     12
 #define IAP2_LANE_ANG  6
 typedef struct { int pos, status, hl, nang, ang[IAP2_LANE_ANG]; } iap2_lane;   /* status 0 no, 1 usable, 2 best */

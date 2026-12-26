@@ -30,6 +30,9 @@ public final class StockGate implements Gate {
      */
     static volatile boolean ownCarPlay;
 
+    /** D-125: our wireless session is up (set by the poller, read at the next check) */
+    static volatile boolean ownSession;
+
     private volatile String reason = "not checked yet";
     private String smiReason = "not checked yet";
 
@@ -54,13 +57,26 @@ public final class StockGate implements Gate {
             if (list != null && list.length != 0) {
                 return this.closed("SMI device list has " + list.length + " device(s)");
             }
-            if (smi.isInternalHFPorOCUCallActive()) {
+            // D-125: during our own session a hands-free call is the CarPlay phone's own call, seen a second time over
+            // Bluetooth. Closing here withdrew the call sound, the cluster's call state and the picture's row with it.
+            // The car's own emergency/service call always closes the gate.
+            if (ownSession ? ocuCall(smi) : smi.isInternalHFPorOCUCallActive()) {
                 return this.closed("internal HFP/OCU call active");
             }
             this.reason = "idle";
             return true;
         } catch (Throwable t) {
             return this.closed("exception " + t);
+        }
+    }
+
+    private static boolean ocuCall(SmartPhoneIntegrationGlobalProperyAccessor smi) {
+        try {
+            Field f = SmartPhoneIntegrationGlobalProperyAccessor.class.getDeclaredField("isInternalOCUCallActive");
+            f.setAccessible(true);
+            return f.getBoolean(smi);
+        } catch (Throwable t) {
+            return smi.isInternalHFPorOCUCallActive();      // unknown: as stock
         }
     }
 

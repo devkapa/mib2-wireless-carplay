@@ -2,6 +2,8 @@ package de.vw.mib.asl.internal.carplay.wcarhmi;
 
 import de.vw.mib.asl.framework.internal.framework.ServiceManager;
 import de.vw.mib.asl.internal.carplay.audio.CarPlayAudiohandling;
+import de.vw.mib.asl.api.carplay.ASLCarPlayFactory;
+import de.vw.mib.asl.internal.carplay.api.impl.ASLCarplayServicesImpl;
 import de.vw.mib.asl.internal.carplay.common.CarPlayGlobalProperies;
 import de.vw.mib.asl.internal.carplay.target.HsmTarget;
 import de.vw.mib.bap.mqbab2.common.api.APIFactory;
@@ -68,6 +70,9 @@ final class AudioFocus extends AbstractTarget {
     private final AudioFocusPolicy media = new AudioFocusPolicy();
     private AudioChannelPolicy alt, alert, tel, speech;
     private String lastView = "";
+    private boolean linked;
+    private String lastFail = "";
+    private long lastFailAt;
     private String lastComm = "";     // D-090: the telephony state last handed to the stock properties ("" = none of ours)
 
     private AudioFocus(HsmTarget t) throws Exception {
@@ -164,8 +169,27 @@ final class AudioFocus extends AbstractTarget {
                         + " result=" + e.getResult());
             }
         } catch (Throwable t) {
-            say("audio: event " + id + " failed: " + t);
+            say("audio: event " + id + " failed: " + where(t));
         }
+    }
+
+    /** D-125: the exception with its first frames; trial 46 logged 464 times a bare NullPointerException */
+    static String where(Throwable t) {
+        java.io.StringWriter w = new java.io.StringWriter();
+        t.printStackTrace(new java.io.PrintWriter(w, true));
+        String s = w.toString();
+        StringBuffer b = new StringBuffer();
+        int lines = 0;
+        for (int i = 0; i < s.length() && lines < 9; i++) {
+            char c = s.charAt(i);
+            if (c == '\n') {
+                lines++;
+                b.append(' ');
+            } else if (c >= ' ') {
+                b.append(c);
+            }
+        }
+        return b.toString();
     }
 
     private void onCarPlayThread(Snapshot in, long now) throws Exception {
@@ -175,6 +199,7 @@ final class AudioFocus extends AbstractTarget {
             say("audio: stock CarPlay objects absent");
             return;
         }
+        this.clusterLink(p);
         int ring = p.getRingtoneConnection();
         if (this.alt == null) {
             this.alt = new AudioChannelPolicy("ALT", new int[]{155}, true, ALT_RELEASE_MS);
@@ -224,16 +249,71 @@ final class AudioFocus extends AbstractTarget {
                 say("audio: no previous context known - CarPlay stays the (silent) source, as stock");
             }
         }
+        // D-125: what the cluster shows must never keep the sound routes below from running
+        try {
+            this.network(p, in, s.connected);
+        } catch (Throwable t) {
+            this.complain("cluster: network", t);
+        }
+        try {
+            this.calls(p, s.connected);
+        } catch (Throwable t) {
+            this.complain("tel: calls", t);
+        }
+        // ---- alt + the non-media main types
+        String t = in.atype;
+        this.channel(this.alt, in.enabled, in.alt, s.connected, p, a, now);
+        this.channel(this.alert, in.enabled, in.audio && "alert".equals(t), s.connected, p, a, now);
+        this.channel(this.tel, in.enabled, in.audio && "telephony".equals(t), s.connected, p, a, now);
+        this.channel(this.speech, in.enabled, in.audio && "speechRecognition".equals(t), s.connected, p, a, now);
+    }
+
+    /**
+     * D-125: the stock target connects itself to the cluster's phone functions in initializeDSI(), which runs when
+     * dio_manager offers DSICarplay - only once a phone has been on the cable. In a purely wireless drive that link was
+     * missing (trial 46: a NullPointerException every second; no network, no calls, no call sound). Same three calls here;
+     * stock repeats them when a cable comes.
+     */
+    private void clusterLink(CarPlayGlobalProperies p) {
+        if (this.linked || this.target.getClusterService() != null) {
+            return;
+        }
+        this.linked = true;
+        try {
+            ASLCarplayServicesImpl c = (ASLCarplayServicesImpl) ASLCarPlayFactory.getCarPlayApi().getServices();
+            Field f = this.target.getClass().getDeclaredField("clusterService");
+            f.setAccessible(true);
+            c.setTarget(this.target);
+            f.set(this.target, c);
+            c.setGlobalProperties(p);
+            c.sendCarplayActiveUpdate();       // setGlobalProperties told the listeners "active"; the truth is p.isConnected()
+            say("cluster: phone functions linked (no cable session yet in this drive)");
+        } catch (Throwable t) {
+            this.complain("cluster: link", t);
+        }
+    }
+
+    /** each kind of failure once with its place, then every minute */
+    private void complain(String what, Throwable t) {
+        long now = System.currentTimeMillis();
+        if (!what.equals(this.lastFail) || now - this.lastFailAt > 60000L || now < this.lastFailAt) {
+            this.lastFail = what;
+            this.lastFailAt = now;
+            say(what + " failed: " + where(t));
+        }
+    }
+
+    private void network(CarPlayGlobalProperies p, Snapshot in, boolean connected) {
         // ---- D-090: the phone's carrier + signal -> the stock telephony state the cluster's phone screen reads
         //      (== DSIHandler.handleUpdateTelephonyState; both setters notify the cluster service themselves)
         CommFeed.Comm cm = in.comm;
-        String key = !s.connected && in.commEnabled && cm != null ? cm.key() : "";
-        if (s.connected) {
+        String key = !connected && in.commEnabled && cm != null ? cm.key() : "";
+        if (connected) {
             this.lastComm = "";            // a wired session: dio_manager owns the telephony state, never touch it
         } else if (!key.equals(this.lastComm)) {
             if (key.length() > 0) {
-                p.setTelephonyStateValid(true);
                 p.setCurrentTelephonyState(new TelephonyState(CommFeed.signal(cm), cm.reg, cm.airplane, cm.carrier));
+                p.setTelephonyStateValid(true);
                 say("cluster: network " + WcarHmiBridge.red(cm.carrier) + " signal " + CommFeed.signal(cm) + "/5 reg " + cm.reg
                         + (cm.airplane ? " airplane" : "") + " -> stock telephony state");
             } else {
@@ -243,11 +323,14 @@ final class AudioFocus extends AbstractTarget {
             }
             this.lastComm = key;
         }
+    }
+
+    private void calls(CarPlayGlobalProperies p, boolean connected) {
         // ---- D-097: the phone's calls -> the stock call table the cluster's phone screen reads
         //      (== DSIHandler.handledsiUpdateCallState without its "a car call is running" disconnect)
-        WcarTel.Call[] calls = s.connected ? new WcarTel.Call[0] : WcarTel.calls();
+        WcarTel.Call[] calls = connected ? new WcarTel.Call[0] : WcarTel.calls();
         String ck = WcarTel.key(calls);
-        if (s.connected) {
+        if (connected) {
             this.lastCalls = "";
         } else if (!ck.equals(this.lastCalls)) {
             Hashtable h = new Hashtable();
@@ -260,12 +343,6 @@ final class AudioFocus extends AbstractTarget {
             this.lastCalls = ck;
             say("tel: " + calls.length + " call(s) -> cluster" + (calls.length > 0 ? ", first status " + calls[0].status : ""));
         }
-        // ---- alt + the non-media main types
-        String t = in.atype;
-        this.channel(this.alt, in.enabled, in.alt, s.connected, p, a, now);
-        this.channel(this.alert, in.enabled, in.audio && "alert".equals(t), s.connected, p, a, now);
-        this.channel(this.tel, in.enabled, in.audio && "telephony".equals(t), s.connected, p, a, now);
-        this.channel(this.speech, in.enabled, in.audio && "speechRecognition".equals(t), s.connected, p, a, now);
     }
 
     private void channel(AudioChannelPolicy c, boolean enabled, boolean want, boolean connected,

@@ -90,7 +90,7 @@ int main(void)
     /* sequence numbers wrap, the ring wraps, nothing is lost at 25 messages per step */
     for (k = 0; k < 1500; k++) { n = update(f, 1, 5000 + (unsigned)k, "A road with a long name so that the ring wraps often"); in(f, n, 100); if (k % 25 == 24) tick(); }
     CHECK(has("man_dist_m=6499\n") && g_lost == 0);
-    for (k = 0; k < 1000; k++) { n = update(f, 1, 1, "full"); in(f, n, 512); }
+    for (k = 0; k < (int)(RING / 20); k++) { n = update(f, 1, 1, "full"); in(f, n, 512); }    /* more than the ring holds */
     CHECK(g_lost > 0);
     tick(); n = update(f, 1, 77, "after"); in(f, n, 512); tick(); CHECK(has("man_dist_m=77\n"));
 

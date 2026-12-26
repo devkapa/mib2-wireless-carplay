@@ -6,7 +6,9 @@
  * stream unless the u32 at +4 is 0x6C70636D. Trial 36 sent Apple's 40-byte ASBD (double rate, 'lpcm' bytes at +8)
  * and every start failed with -6717 (kFormatErr). */
 #include "t.h"
+#include <stdlib.h>
 #include "media.h"
+#include "cushion.h"
 
 static u32 rd32(const u8 *p) { return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
 
@@ -28,5 +30,28 @@ int main(void)
          rd32(d + 8) == 12 && rd32(d + 32) == 0, "24 kHz mono (Siri, Opus decoded): 2-byte frames, flags 12");
     media_pcm_desc(16000, 1, d);
     T_OK(rd32(d) == 16000 && rd32(d + 20) == 2, "16 kHz mono (calls)");
+
+    /* D-125 the output cushion: 48 kHz stereo, 150 ms = 28800 bytes, the output asks for 10 ms = 1920 bytes at a time */
+    {
+        cushion c; cushion_init(&c, 48000, 2, 150);
+        T_OK(c.want == 28800 && cushion_take(&c, 0, 1920) == 0 && c.waited == 0, "nothing there: silence, no waiting counted");
+        T_OK(cushion_take(&c, 1920, 1920) == 0 && cushion_take(&c, 28799, 1920) == 0, "still collecting");
+        T_OK(cushion_take(&c, 28800, 1920) == 1920 && cushion_take(&c, 1920, 1920) == 1920, "collected: plays down to the last byte");
+        T_OK(cushion_take(&c, 100, 1920) == 100 && c.dry == 1 && cushion_take(&c, 1920, 1920) == 0, "ran dry: collects again");
+        cushion_init(&c, 48000, 2, 150);
+        int k = 0; while (cushion_take(&c, 4000, 1920) == 0 && k < 100) k++;
+        T_OK(k == 15, "a sound shorter than the cushion plays after 150 ms (%d steps)", k);
+        /* a phone that sends 10 ms packets with up to 120 ms of delay: no hole after the start */
+        unsigned have = 0, holes = 0, late = 0, started = 0; cushion_init(&c, 48000, 2, 150);
+        srand(7);
+        for (int t = 0; t < 20000; t++) {
+            late += 1920;                                   /* sent, on its way */
+            if (late > 12 * 1920u || rand() % 6 == 0) { have += late; late = 0; }
+            unsigned n = cushion_take(&c, have, 1920); have -= n;
+            if (n) started = 1; else if (started) holes++;
+        }
+        T_OK(started && holes == 0 && c.dry == 0, "late packets make no holes (%u, dry %u)", holes, c.dry);
+        cushion_init(&c, 16000, 1, 60); T_OK(c.want == 1920, "a call waits 60 ms only");
+    }
     return t_done("test_media");
 }

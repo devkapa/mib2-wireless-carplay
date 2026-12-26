@@ -143,14 +143,14 @@ static int build_last(void *ctx, void *pkt)
         csm_u16(&w, 5, 128);
         csm_u16(&w, 6, 0);
         csm_u16(&w, 7, 64);
-        csm_u16(&w, 8, IAP2_LANE_SETS);
+        csm_u16(&w, 8, IAP2_LANE_CAP);
         if (!w.err && s_blob(ctx, pkt, 30, b + 6, (unsigned)(w.len - 6)) == 0) g_added |= 4;
     }
     return r;
 }
 
 /* ---- receive tap -> worker: whole control messages through a one-way ring ---- */
-#define RING 32768u
+#define RING 131072u          /* D-125: a whole route arrives at once */
 static unsigned char g_ring[RING];
 static volatile unsigned g_wr, g_rd;
 static volatile unsigned g_lost;

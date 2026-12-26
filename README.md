@@ -10,19 +10,19 @@ tied to exact binary hashes and refuses to load anywhere else.
 |---|---|
 | Wireless CarPlay: Bluetooth hand-over, picture, sound, touch, Siri, steering wheel keys | works in the car (2.4 GHz) |
 | Song title and artist on the instrument cluster | works in the car |
-| Song text on one line | host-tested, not yet run in the car |
-| CarPlay directions on the cluster's navigation page | host-tested, not yet run in the car |
+| Song text on one line | the rolling version still jumped between lines in the car; now shown in standing pages, host-tested |
+| CarPlay directions on the cluster's navigation page | in the car they appeared, but with wrong turns and streets on longer routes (only 8 turns were kept); fixed, passes on the emulated unit with a 40-turn route, not yet in the car again |
 | The same directions with CarPlay over the cable | host-tested and run inside the unit's own iAP2 driver under emulation, not yet run in the car |
-| Recent calls, dial, answer and hang up from the cluster | host-tested, not yet run in the car |
+| Recent calls, dial, answer and hang up from the cluster; call sound; network and bars | in the car dialling worked, calls had no sound and the network was unknown when no cable session came first; fixed, passes on the emulated unit, not yet in the car again |
 | Two map apps open: the idle one no longer clears the directions of the guiding one; after a call the CarPlay sound source is kept 15 s so that the radio does not cut in | host-tested; not run in a car |
 | Lanes, exit numbers, phone battery, missed calls, favourites on the cluster; radio arrow keys follow the radio setting | host-tested; unknown which of these this cluster draws |
 | 2.4 GHz tuning (20 MHz, more transmit power, larger buffers, phone link statistics) | host-tested; its effect is not measured |
-| "For your own safety" message at the start: a tick box in Settings > Screen turns it off, and CarPlay is no longer black underneath it | checked on the emulated unit, not yet run in the car |
-| Permanent install without an SD card | host-tested, not yet run in the car |
+| "For your own safety" message at the start: a tick box in Settings > Screen turns it off, and CarPlay is no longer black underneath it | the switch works in the car |
+| Permanent install without an SD card | works in the car; the start was slow because Bluetooth was restarted. Its module now goes in place before Bluetooth starts (emulated unit only so far) |
 | 5 GHz | the phone never joined the unit's 5 GHz network; not pursued |
 
-Directions depend on the app: the phone has to send iAP2 route guidance. Others report that the public release of Waze
-does not.
+Directions depend on the app: the phone has to send iAP2 route guidance. Whether Waze does is open:
+others report that it sends no turns, while the press reported cluster support in some cars from version 5.4 on. With Waze our cluster page stayed empty.
 
 ## How it works
 

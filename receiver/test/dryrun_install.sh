@@ -62,7 +62,7 @@ EOF
   cat > "$D/bin/ifconfig" <<EOF
 #!/bin/sh
 [ "\$1" = mlan0 ] && echo "mlan0: flags=8843<UP> address: 02:00:5e:00:b3:00"
-[ "\$1" = uap0 ] && { printf 'uap0: flags=8843<UP,BROADCAST,RUNNING>\\n\\tssid '; python3 -c 'import json,os,sys; p=sys.argv[1]; print(json.load(open(p)).get("ssid", os.environ.get("UAP_SSID","VW_WLAN_00b301")) if os.path.exists(p) else os.environ.get("UAP_SSID","VW_WLAN_00b301"))' "$D/uap.json"; printf '\\tinet 10.173.189.1 netmask 0xffffff00 broadcast 10.173.189.255\\n\\tinet6 fe80::5eff:fe00:b301%%uap0 prefixlen 64 scopeid 0x5\\n'; }
+[ "\$1" = uap0 ] && { printf 'uap0: flags=8843<UP,BROADCAST,RUNNING>\\n\\tssid '; python3 -c 'import json,os,sys; p=sys.argv[1]; print(json.load(open(p)).get("ssid", os.environ.get("UAP_SSID","VW_WLAN_00b301")) if os.path.exists(p) else os.environ.get("UAP_SSID","VW_WLAN_00b301"))' "$D/uap.json"; printf '\\tinet 10.173.189.1 netmask 0xffffff00 broadcast 10.173.189.255\\n\\tinet6 fe80::0:5eff:fe00:b301%%uap0 prefixlen 64 scopeid 0x5\\n'; }
 exit 0
 EOF
   printf '#!/bin/sh\nexit 0\n' > "$D/bin/netstat"
@@ -73,7 +73,7 @@ EOF
 [ "\$1" = -t ] && exit 0
 echo "\$@" > "$D/wcard_args.txt"
 lg=""; pv=""; for a in "\$@"; do [ "\$pv" = -l ] && lg="\$a"; pv="\$a"; done
-[ -n "\$lg" ] && echo '[2.632] receiver identity: name="MIB2 K4525" deviceid=02:00:5E:00:B3:01 (2200600359681) pi=00000000-1111-4222-8333-444444444444 features=0x4040280,0x61 model=AirPlayGeneric1,1 srcvers=320.17.3 display=800x480 pk=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' >> "\$lg"
+[ -n "\$lg" ] && echo '[2.632] receiver identity: name="MIB2 K4525" deviceid=02:00:5E:00:B3:01 (2200600359681) pi=b516ce19-46e3-4177-a358-8e439e46febc features=0x4040280,0x61 model=AirPlayGeneric1,1 srcvers=320.17.3 display=800x480 pk=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' >> "\$lg"
 exec sleep 1000
 WEOF
   # pf: a stock-shaped /etc/pf.conf excerpt (the hotspot block line is what install.sh anchors on) and a pfctl stand-in
@@ -265,6 +265,28 @@ check "uninstall: btstack restart path ran"     "grep -qE 'btiap: (btstack resta
 check "iap2btd no longer running"               "! kill -0 \$(cat "$E/w2/iap2btd.pid" 2>/dev/null) 2>/dev/null"
 nosecret "$E"
 
+echo "-- E2: the module is in place since Bluetooth's first start (D-125, boot.sh): no restart"
+E2="$base/E2"; setup "$E2"
+mkdir -p "$E2/eso/apps" "$E2/eso/PhoneCustomer" "$E2/shmem" "$E2/w2/PhoneCustomer"
+printf 'fake-arm-binary\n' > "$E2/eso/apps/btstack"
+printf 'stub-module\n' > "$E2/w2/PhoneCustomer/libbtiap.so"
+printf '#!/bin/sh\nexec /eso/bin/apps/btstack "$@"\n' > "$E2/w2/PhoneCustomer/btstack"
+cp "$E2"/w2/PhoneCustomer/* "$E2/eso/PhoneCustomer/"
+printf '#!/bin/sh\nexec sleep 300\n' > "$E2/w2/iap2btd"; chmod 755 "$E2/w2/iap2btd"
+printf '#!/bin/sh\necho "$*" >> "%s/slay.calls"; [ "$2" = btstack ] || kill "$2" 2>/dev/null; exit 0\n' "$E2" > "$E2/bin/slay"; chmod 755 "$E2/bin/slay"
+echo dir > "$E2/shmem/btiap.early"; echo 1 > "$E2/shmem/btiap.active"
+{ echo "[btiap] preload loaded into btstack"; echo "[btiap] hash gate passed"; echo "[btiap] threads started (worker + rx pump)"; } > "$E2/shmem/btiap.log"
+printf '  100 /mnt/app/armle/usr/sbin/mdnsd\n  300 /eso/bin/apps/btstack\n' > "$E2/procs"
+timeline "$E2" & TL=$!
+run "$E2" W2_SHMEM="$E2/shmem" W2_ESOBIN="$E2/eso" W2_BTIAP=1 W2_IAP2BTD=1 W2_BTDISC=1 W2_BTOUT=1 W2_BTMAC=AA:BB:CC:DD:EE:F1
+wait $TL 2>/dev/null
+L="$E2/w2/install.log"
+check "early: used as it is, Bluetooth not restarted" "grep -q 'since Bluetooth.s first start' '$L' && ! grep -q 'restarting btstack' '$L'"
+check "early: iap2btd started"                  "grep -q 'iap2btd started (pid' '$L'"
+check "early: Bluetooth stopped once only, by the uninstall" "[ \$(grep -c btstack '$E2/slay.calls') = 1 ]"
+check "early: uninstall leaves nothing"         "[ ! -e '$E2/eso/PhoneCustomer/btstack' ] && [ ! -f '$E2/shmem/btiap.early' ] && [ ! -f '$E2/shmem/btiap.active' ]"
+nosecret "$E2"
+
 echo "-- F: W2_BTIAP=1 but the path manager refuses the PhoneCustomer overlays"
 F="$base/F"; setup "$F"
 mkdir -p "$F/eso/apps" "$F/shmem"     # no PhoneCustomer on the unit AND pmlink refuses to create it
@@ -369,9 +391,9 @@ check "K: [bluetooth] mac in the armed cfg"      "grep -q '^mac=02:00:5E:00:B3:0
 check "K: iap2btd started with --btmac"          "grep -q -- '--btmac 02:00:5E:00:B3:02' '$K/w2/iap2btd.args'"
 check "K: D-092 iap2btd gets --apch = the AP channel" "grep -q -- '--apch $K/shmem/wcar_apch.txt' '$K/w2/iap2btd.args' && grep -qx 36 '$K/apch_seen.txt' && [ ! -f '$K/shmem/wcar_apch.txt' ]"
 check "K: iap2btd started with --start (D-058)"  "grep -q -- '--start $K/shmem/wcar_start.txt' '$K/w2/iap2btd.args'"
-check "K: start file published"                  "grep -qx 'ip=fe80::5eff:fe00:b301' '$K/start_seen.txt' && grep -qx 'port=5100' '$K/start_seen.txt' && grep -qx 'deviceid=02:00:5E:00:B3:01' '$K/start_seen.txt' && grep -qx 'publickey=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' '$K/start_seen.txt' && grep -qx 'srcvers=320.17.3' '$K/start_seen.txt'"
+check "K: start file published"                  "grep -qx 'ip=fe80::0:5eff:fe00:b301' '$K/start_seen.txt' && grep -qx 'port=5100' '$K/start_seen.txt' && grep -qx 'deviceid=02:00:5E:00:B3:01' '$K/start_seen.txt' && grep -qx 'publickey=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff' '$K/start_seen.txt' && grep -qx 'srcvers=320.17.3' '$K/start_seen.txt'"
 check "K: uninstall removed the start file"      "[ ! -e '$K/shmem/wcar_start.txt' ]"
-check "K: start data logged"                     "grep -q 'start: CarPlayStartSession data ready (ip=fe80::5eff:fe00:b301 port=5100 deviceid=02:00:5E:00:B3:01 pk 64 hex srcvers=320.17.3)' '$L'"
+check "K: start data logged"                     "grep -q 'start: CarPlayStartSession data ready (ip=fe80::0:5eff:fe00:b301 port=5100 deviceid=02:00:5E:00:B3:01 pk 64 hex srcvers=320.17.3)' '$L'"
 check "K: address resolved BEFORE the hotspot"   "python3 -c \"import sys;l=open('$L').read(); sys.exit(0 if l.index('bt: using 48:A9') < l.index('hotspot: uap0 now') else 1)\""
 check "K: car BT name from btstack -> iap2btd"   "grep -q \"bt: car Bluetooth name from btstack: 'VW BT 1234'\" '$L' && grep -q -- '--name VW BT 1234' '$K/w2/iap2btd.args'"
 check "K: pf rules inserted before the block"    "python3 -c \"import sys;l=open('$K/w2/pf_wcar.conf').read(); i=l.index('port { 5100, 47000:47031 }'); j=l.index('block in quick on '+chr(36)+'wlan_if from any to ('); sys.exit(0 if i < j and l.count('47000:47031')==2 else 1)\""
@@ -547,7 +569,7 @@ check "P: every lab command named in the log"    "grep -q 'lab: uaputl sys_cfg_8
 check "P: coding read via the read-only reader"  "grep -q 'dumb_persistence_reader 0 3221356628' '$P/w2/radio_coding.txt' && grep -q 'dumb_persistence_reader 0 1343753471' '$P/w2/radio_coding.txt'"
 check "P: step 1 = 802.11d off on channel 36"    "grep -q 'hotspot: 5 GHz lab step 1 readback channel=36' '$PL' && grep -q 'State = disabled' '$P/w2/radio_lab1.txt'"
 check "P: step 2 loaded our AU table"            "grep -q 'Country string = AU' '$P/w2/radio_lab2.txt' && grep -q 'lab step 2 readback: channel=36 band=5GHz bss started' '$PE'"
-check "P: the join on step 2 is recorded"        "grep -q '5 GHz lab step 2: a station JOINED on channel 36 (STA 1)' '$PE' && grep -qx 'step=2' '$P/w2/lab5g_result.txt' && grep -q 'STA 02:00:5e:01:ba:ee' '$P/w2/lab5g_sta_2.txt'"
+check "P: the join on step 2 is recorded"        "grep -q '5 GHz lab step 2: a station JOINED on channel 36 (STA 1)' '$PE' && grep -qx 'step=2' '$P/w2/lab5g_result.txt' && grep -q 'STA d6:28:44:01:ba:ee' '$P/w2/lab5g_sta_2.txt'"
 check "P: screen lines: step 1, step 2, the join"  "grep -q '^STEP 1 of 5 now (3 s): country rules off, channel 36' '$P/w2/lab5g_screen.txt' && grep -q '^STEP 2 of 5 now (3 s): our country table, channel 36' '$P/w2/lab5g_screen.txt' && grep -q 'a phone JOINED the car.s Wi-Fi on step 2 (channel 36)' '$P/w2/lab5g_screen.txt'"
 check "P: no further step after the join"        "! grep -q 'lab step 3' '$PL'"
 check "P: no re-assert while the lab owns the AP" "! grep -q 're-asserting armed config' '$PE'"
@@ -591,7 +613,7 @@ T="$base/T"; setup "$T"; labsetup "$T"
 ( while ! grep -q 'lab step 2 readback: channel=36' "$T/w2/events.txt" 2>/dev/null; do sleep 1; done; sleep 2
   python3 - "$T/uap.json" <<'PYEOF2'
 import json,sys; p=sys.argv[1]; s=json.load(open(p))
-s.update({"ch": 11, "chmode": 4, "d11": 1, "cc": "", "txp": 9, "bss": "started", "ies": [], "sta": ["02:00:5e:01:ba:ee"],
+s.update({"ch": 11, "chmode": 4, "d11": 1, "cc": "", "txp": 9, "bss": "started", "ies": [], "sta": ["d6:28:44:01:ba:ee"],
           "rates": ["0x82","0x84","0x8b","0x96","0xc","0x12","0x18","0x24","0x30","0x48","0x60","0x6c"]})
 json.dump(s, open(p, "w"))
 PYEOF2

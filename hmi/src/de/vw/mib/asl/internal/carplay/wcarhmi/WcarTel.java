@@ -89,6 +89,8 @@ public final class WcarTel {
                 listsOurs = true;
                 publish(s.recents);
                 l.log("tel: " + s.recents.length + " recent calls -> cluster lists");
+            } else if (s.live && listsOurs && ++keepAt % 3 == 0) {
+                keep(s.recents);
             }
         }
         ours = true;
@@ -380,6 +382,37 @@ public final class WcarTel {
             n++;
         }
         return a;
+    }
+
+    private static int keepAt, refills;
+
+    /**
+     * D-125: the car's phone software empties these lists itself when the hands-free link goes down, which happens a few
+     * seconds into every session, before or after we filled them - so the history was there on some drives only. Every
+     * third second: put it back when the "all" list no longer has our number of rows.
+     */
+    private static void keep(final Recent[] r) {
+        ThreadSwitchingTarget ts = ServiceManager.aslThreadSwitch;
+        if (ts == null) {
+            return;
+        }
+        ts.enqueue(new Runnable() {
+            public void run() {
+                try {
+                    int n = ListManager.getGenericASLList(L_ALL).getItemCount();
+                    if (listsOurs && n != rows(r, 0).length) {
+                        if (refills++ < 20) {
+                            WcarHmiBridge.log("tel: the car had " + n + " rows in the call list - ours put back");
+                        }
+                        publish(r);
+                    }
+                } catch (Throwable t) {
+                    if (refills++ < 3) {
+                        WcarHmiBridge.log("tel: list check " + t);
+                    }
+                }
+            }
+        });
     }
 
     private static void publish(final Recent[] r) {

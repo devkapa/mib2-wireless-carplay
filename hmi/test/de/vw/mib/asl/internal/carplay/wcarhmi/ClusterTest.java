@@ -84,6 +84,23 @@ public class ClusterTest {
         n.step(RouteFeed.parse(route(1, -1, -1, -1, -1, none, "", -1, -1)), true, 13000, l);
         check(out.last == null && log.indexOf("the app sends no turns") > 0, "an app without turns takes nothing over");
         check(log.indexOf("High") < 0 && log.indexOf("Street") < 0, "no road name in the log");
+        // D-125: iOS reroutes as 5, 0, new route: the 0 is not the end, and no old turn stays on the screen
+        Rec ro = new Rec();
+        ClusterNav rn = new ClusterNav(ro);
+        rn.step(RouteFeed.parse(route(1, 400, 0, 2, -1, none, "Old St", -1, -1)), true, 1000, l);
+        rn.step(RouteFeed.parse(route(5, 390, 0, 2, -1, none, "Old St", -1, -1)), true, 2000, l);
+        rn.step(RouteFeed.parse(route(0, -1, -1, -1, -1, none, "", -1, -1)), true, 3000, l);
+        rn.step(RouteFeed.parse(route(0, -1, -1, -1, -1, none, "", -1, -1)), true, 6000, l);
+        check(ro.clears == 0 && ro.last != null && ro.last.rowKey().equals("1/0 ") && ro.last.turnTo.length() == 0, "rerouting: the screen stays, the old turn goes");
+        rn.step(RouteFeed.parse(route(1, 150, 1, 1, -1, none, "New St", -1, -1)), true, 7000, l);
+        check(ro.clears == 0 && ro.last.turnTo.equals("New St"), "the new route follows without a gap");
+        rn.step(RouteFeed.parse(route(0, -1, -1, -1, -1, none, "", -1, -1)), true, 8000, l);
+        check(ro.clears == 1, "a 0 without rerouting ends the route at once");
+        rn.step(RouteFeed.parse(route(1, 150, 1, 1, -1, none, "New St", -1, -1)), true, 9000, l);
+        rn.step(RouteFeed.parse(route(5, 150, 1, 1, -1, none, "New St", -1, -1)), true, 10000, l);
+        rn.step(RouteFeed.parse(route(0, -1, -1, -1, -1, none, "", -1, -1)), true, 21000, l);
+        check(ro.clears == 2, "no new route within 10 s: withdrawn");
+
         check(ClusterNav.bar(300) == 100 && ClusterNav.bar(150) == 50 && ClusterNav.bar(0) == 0 && ClusterNav.bar(301) == 0, "closing-in bar");
 
         // D-100: lanes and exit numbers

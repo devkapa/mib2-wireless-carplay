@@ -5,7 +5,7 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 bin="$here/out-host/wcard_v2_host"
 [ -x "$bin" ] || { echo "run build_host.sh first"; exit 1; }
-tmp=$(mktemp -d); port=${PORT:-5199}
+tmp=$(mktemp -d); port=${PORT:-5299}
 # D-073: a stand-in OEM icon (120x120 PNG with ~20 KB of image data: larger than one 16 KB plist pool, below 48 KB)
 python3 -c "
 import struct, zlib, os, sys

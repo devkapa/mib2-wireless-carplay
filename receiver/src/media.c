@@ -20,6 +20,7 @@
  * CF helpers: CFStringCreateWithCString, CFDataCreate, CFNumberCreateInt64 (value in
  * r0:r1 = the int64 itself, see 0x50ddc), CFDictionaryCreateMutable, CFRelease.
  */
+#include "cushion.h"
 #include "plat.h"
 #include "media.h"
 
@@ -93,6 +94,7 @@ typedef struct {
     u8  mic[64 * 1024];                                /* captured S16LE mono, producer: CAudioInputThread */
     u32 mic_head, mic_count, mic_drop;
     u32 overflows;               /* D-081: ring-full drops (logged every 200th) */
+    cushion cu;                  /* D-125 */
 } aslot;
 static aslot A[AUD_SLOTS];
 
@@ -295,7 +297,7 @@ static void out_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int b
     if (!buf || !bytes || !a) return;
     u8 *dst = (u8 *)buf;
     pthread_mutex_lock(&a->mu);
-    u32 n = a->count < bytes ? a->count : bytes;
+    u32 n = cushion_take(&a->cu, a->count, bytes);
     u32 first = sizeof(a->ring) - a->head;
     if (first > n) first = n;
     memcpy(dst, a->ring + a->head, first);
@@ -379,6 +381,7 @@ int media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 chan
         a->input = 1;
         if (mlog) mlog("media: audio slot %d: capture enabled (input=1 -> %d) for the phone's microphone uplink\n", slot, ir);
     }
+    cushion_init(&a->cu, rate, channels, input ? 60 : slot ? 80 : 150);   /* ms; a call must not lag */
     pthread_mutex_lock(&a->mu); a->head = a->count = 0; a->mic_head = a->mic_count = 0; pthread_mutex_unlock(&a->mu);
     r = f_ASCheckPrepare(a->aud);
     if (mlog) mlog("media: audio slot %d: AudioStreamPrepare -> %d (stream %u, %s, %u Hz x%u; ACK callback answers itself)\n",
@@ -423,8 +426,8 @@ void media_audio_stop(int slot)
     if (slot < 0 || slot >= AUD_SLOTS || !A[slot].aud) return;
     f_ASStop(A[slot].aud, 1);
     A[slot].aud = 0;
-    if (mlog) mlog("media: audio slot %d: AudioStreamStop (%u bytes PCM queued%s)\n", slot, A[slot].written,
-                   A[slot].input ? ", capture stopped" : "");
+    if (mlog) mlog("media: audio slot %d: AudioStreamStop (%u bytes PCM queued%s; ran dry %u times)\n", slot, A[slot].written,
+                   A[slot].input ? ", capture stopped" : "", A[slot].cu.dry);
     A[slot].written = 0; A[slot].input = 0;
 }
 

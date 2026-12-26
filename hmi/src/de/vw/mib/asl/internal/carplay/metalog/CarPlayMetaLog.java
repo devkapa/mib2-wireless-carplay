@@ -45,9 +45,8 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
      * Rows at or under the line width are shown whole; longer rows scroll one char per tick with a gap,
      * re-pushed through the same BAP TrackInfo path as a static write. Width/period are tunable because
      * the exact cluster line length is a bench unknown (BUILD_MANIFEST WS2 risk 2). */
-    private static final int SCROLL_DEFAULT_WIDTH = 15;   // D-097: average characters; the line is measured in units
+    private static final int SCROLL_DEFAULT_WIDTH = 12;   // average characters (D-097); D-125: 15 still wrapped in the car
     private static final long SCROLL_DEFAULT_MS = 400L;
-    private static final String SCROLL_GAP = "   ";
     private static final String[] WIDTH_MARKERS = new String[]{"/fs/sda0/clustertext.width", "/net/mmx/fs/sda0/clustertext.width", "/mnt/app/eso/hmi/lsd/jars/clustertext.width"};
     private static final String[] MS_MARKERS = new String[]{"/fs/sda0/clustertext.scrollms", "/net/mmx/fs/sda0/clustertext.scrollms", "/mnt/app/eso/hmi/lsd/jars/clustertext.scrollms"};
     private int scrollOffset;
@@ -183,7 +182,12 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
         return dflt;
     }
 
-    /** WS3: a window of width w over s + a gap, starting at off; s itself when it fits. Shared with the radio shadow. */
+    /**
+     * D-125: a row that is too wide for one line is shown in pages, cut between words; every page fits one line and
+     * stands still for PAGE_STEPS scroll steps. Until D-124 the text rolled one character per step: the cluster places
+     * each new text afresh, so a rolling text kept changing its place between the two lines. off counts scroll steps.
+     * The name is from the rolling version; the radio shadow uses it too.
+     */
     public static String marquee(String s, int w, int off) {
         if (s == null) {
             return "";
@@ -191,28 +195,50 @@ public final class CarPlayMetaLog implements DSIServiceStateListener, DSICarplay
         if (fits(s, w)) {
             return s;
         }
-        String t = s + SCROLL_GAP;
-        int n = t.length();
-        int o = ((off % (n + SCROLL_HOLD)) + n + SCROLL_HOLD) % (n + SCROLL_HOLD);
-        o = o < SCROLL_HOLD ? 0 : o - SCROLL_HOLD;
-        int left = w * UNITS;
-        StringBuffer b = new StringBuffer(w + 8);
-        for (int i = 0; i < n; i++) {
-            char c = t.charAt((o + i) % n);
-            left -= units(c);
-            if (left < 0) {
-                break;
-            }
-            b.append(c);
+        int n = page(s, w, -1, null);
+        if (n < 1) {
+            return "";                                      // blanks only
         }
-        return b.toString();
+        int k = (off / PAGE_STEPS % n + n) % n;
+        String[] out = new String[1];
+        page(s, w, k, out);
+        return out[0];
+    }
+
+    /** cuts s into pages; returns their number, out[0] = page k */
+    private static int page(String s, int w, int k, String[] out) {
+        int n = 0, i = 0, len = s.length();
+        while (true) {
+            while (i < len && s.charAt(i) == ' ') {
+                i++;
+            }
+            if (i >= len) {
+                return n;
+            }
+            int left = w * UNITS, j = i, cut = -1;
+            while (j < len && (left -= units(s.charAt(j))) >= 0) {
+                if (s.charAt(j) == ' ') {
+                    cut = j;
+                }
+                j++;
+            }
+            if (j == i) {
+                j++;                                        // never stand still, however narrow the line
+            }
+            int end = j >= len || s.charAt(j) == ' ' || cut < 0 ? j : cut;
+            if (n == k) {
+                out[0] = s.substring(i, end).trim();
+            }
+            n++;
+            i = end;
+        }
     }
 
     /* D-097: the cluster font is proportional and the cluster wraps a row that is too wide for its line. A window of a
      * fixed number of characters therefore changed its width at every step and jumped between one and two lines. The
      * window is now cut to a fixed drawn width: typical sans-serif advance widths, UNITS = the average character. */
     private static final int UNITS = 6;
-    private static final int SCROLL_HOLD = 5;      // steps a long row rests at its start, on every pass
+    private static final int PAGE_STEPS = 7;       // a page stands 7 x 400 ms
 
     static int units(char c) {
         if (c == ' ' || ".,:;'|!iIjl".indexOf(c) >= 0) {

@@ -6,18 +6,15 @@ static int rg_text(char *out, size_t cap, const iap2_rg *rg, unsigned seq, const
 {
     int live = rg && rg->updates;
     m[0] = m[1] = m[2] = 0;
-    if (live) {   /* the current maneuver and the next two by index */
-        int want = rg->cur, k, i;
-        for (k = 0; k < 3; k++) {
-            const iap2_rg_man *best = 0;
-            for (i = 0; i < IAP2_RG_MAN; i++) {
-                const iap2_rg_man *x = &rg->man[i];
-                if (x->idx < 0 || (want >= 0 && x->idx < want)) continue;
-                if (k && m[k - 1] && x->idx <= m[k - 1]->idx) continue;
-                if (!best || x->idx < best->idx) best = x;
-            }
-            m[k] = best;
+    if (live && rg->cur >= 0) {   /* D-125: only the turn the phone names, and the two right after it; never a later one in its place */
+        for (int i = 0; i < IAP2_RG_MAN; i++) {
+            int k = rg->man[i].idx - rg->cur;
+            if (rg->man[i].idx >= 0 && k >= 0 && k < 3) m[k] = &rg->man[i];
         }
+    } else if (live) {            /* an app that never names one: only if there is a single turn to choose from */
+        int n1 = 0;
+        for (int i = 0; i < IAP2_RG_MAN; i++) if (rg->man[i].idx >= 0) { n1++; m[0] = &rg->man[i]; }
+        if (n1 != 1) m[0] = 0;
     }
     int n = snprintf(out, cap,
         "proto=1\nseq=%u\nlive=%d\napp=%s\nappsupp=%d\nstate=%d\nmstate=%d\nvisible=%d\ndist_m=%lld\ndist_unit=%d\n"

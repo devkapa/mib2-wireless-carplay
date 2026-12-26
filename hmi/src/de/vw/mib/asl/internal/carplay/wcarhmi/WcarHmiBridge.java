@@ -71,7 +71,7 @@ public final class WcarHmiBridge implements Runnable {
     private static String lastTouchSummary = "";
     private static long lastTouchSummaryAt;
     static String RAMLOG = "/dev/shmem/wcarhmi.log";
-    static long START_DELAY_MS = 60000L;
+    static long START_DELAY_MS = 10000L;     /* D-125: was 60 s; every user of the stock objects checks that they exist */
     static long POLL_MS = 1000L;
     static Gate GATE_OVERRIDE;      /* host test only; null on the car = StockGate */
     static FeedbackSink SINK_OVERRIDE;   /* host test only; null on the car = AslFeedbackSink */
@@ -413,6 +413,7 @@ public final class WcarHmiBridge implements Runnable {
                     this.lastBt = b;
                     this.lastAir = c;
                     ChainState.View v = chain.update(a, b, c, now);
+                    StockGate.ownSession = this.on && v.stage >= StatusV2.CONNECTED && !v.wired;   // D-125
                     boolean gateIdle = gate.wiredIdle();
                     m.on = this.on;
                     m.verbose = this.verbose;

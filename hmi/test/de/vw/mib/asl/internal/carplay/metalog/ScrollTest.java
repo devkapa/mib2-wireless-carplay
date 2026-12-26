@@ -8,6 +8,12 @@ public class ScrollTest {
         if (!ok) fails++;
     }
 
+    static String strip(String s) {
+        StringBuffer b = new StringBuffer();
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) != ' ') b.append(s.charAt(i));
+        return b.toString();
+    }
+
     public static void main(String[] a) {
         // fits -> returned whole at every offset
         check(CarPlayMetaLog.marquee("Short", 15, 0).equals("Short"), "fits: whole at off 0");
@@ -17,32 +23,34 @@ public class ScrollTest {
         check(CarPlayMetaLog.marquee("illicit illicit illi", 15, 9).equals("illicit illicit illi"), "20 narrow letters fit: whole");
         check(!CarPlayMetaLog.fits("WWWWWWWWWWWWWWW", 15), "15 wide letters do not fit");
 
-        // D-097: every window of every pass fits the line, and is never needlessly short (no jump to a second line)
-        String[] rows = {"A Very Long Song Title That Scrolls", "WWW MMM iiiiiiiiiiii llllllll WWWWWWWWWWWW", "Mmmmmmmmmmmmmmmmmmmmmmmm iiiiiiiiiiiiiiiiii"};
-        boolean fit = true, full = true, whole = true;
-        for (int r = 0; r < rows.length; r++) {
-            String seen = "";
-            for (int off = 0; off < 200; off++) {
-                String w = CarPlayMetaLog.marquee(rows[r], 15, off);
-                fit &= CarPlayMetaLog.fits(w, 15);
-                full &= !CarPlayMetaLog.fits(w + "W", 15);
-                seen += w.charAt(0);
+        // D-125: pages. Each fits one line, stands still, and together they are the text with its words whole
+        String[] rows = {"A Very Long Song Title That Scrolls", "WWW MMM iiiiiiiiiiii llllllll WWWWWWWWWWWW", "Mmmmmmmmmmmmmmmmmmmmmmmm iiiiiiiiiiiiiiiiii",
+                "  Two  spaces and a trailing one ", "Bohemian Rhapsody - Remastered 2011", "\u6771\u4eac\u6771\u4eac\u6771\u4eac\u6771\u4eac\u6771\u4eac\u6771\u4eac"};
+        for (int w = 1; w < 25; w++) {
+            boolean fit = true, still = true, all = true, ends = true;
+            for (int r = 0; r < rows.length; r++) {
+                if (CarPlayMetaLog.fits(rows[r], w)) {
+                    continue;
+                }
+                String seen = "", first = CarPlayMetaLog.marquee(rows[r], w, 0);
+                String want = strip(rows[r]);
+                for (int off = 0; off < 7 * 60 && !seen.equals(want); off += 7) {
+                    String x = CarPlayMetaLog.marquee(rows[r], w, off);
+                    fit &= CarPlayMetaLog.fits(x, w) || x.length() == 1;
+                    ends &= x.length() > 0 && x.trim().equals(x);
+                    for (int k = 1; k < 7; k++) {
+                        still &= CarPlayMetaLog.marquee(rows[r], w, off + k).equals(x);
+                    }
+                    seen += strip(x);
+                }
+                all &= seen.equals(want);
             }
-            whole &= seen.indexOf(rows[r].substring(1) + "   " + rows[r].charAt(0)) >= 0;
+            check(fit && still && all && ends, "width " + w + ": pages fit one line, stand still, and hold the whole text");
         }
-        check(fit, "every window fits one line");
-        check(full, "every window fills the line");
-        check(whole, "the whole text and the gap pass by");
-
-        // hold at the start, then one character per step, then the same again
-        String s = rows[0];
-        String w0 = CarPlayMetaLog.marquee(s, 15, 0);
-        check(s.startsWith(w0), "off 0 = head");
-        check(CarPlayMetaLog.marquee(s, 15, 5).equals(w0), "rests at the start for 5 steps");
-        check(s.substring(1).startsWith(CarPlayMetaLog.marquee(s, 15, 6)), "then moves by one character");
-        int period = s.length() + 3 + 5;
-        check(CarPlayMetaLog.marquee(s, 15, period).equals(w0), "wraps after len+gap+hold");
-        check(CarPlayMetaLog.marquee(s, 15, period * 3 + 9).equals(CarPlayMetaLog.marquee(s, 15, 9)), "offset is modulo the period");
+        String s = "Bohemian Rhapsody - Remastered 2011";
+        check(CarPlayMetaLog.marquee(s, 12, 0).equals("Bohemian") && CarPlayMetaLog.marquee(s, 12, 7).equals("Rhapsody -"), "cut between words");
+        check(CarPlayMetaLog.marquee(s, 12, 7 * 4).equals(CarPlayMetaLog.marquee(s, 12, 0)), "starts again after the last page");
+        check(CarPlayMetaLog.marquee("                              ", 5, 3).equals(""), "blanks only");
 
         // D-086: CarPlayMetaLog.startCanvasInput's reflective call must be allowed from this package (metalog). Trial 37:
         // CanvasInput was package-private, invoke threw IllegalAccessException and AudioFocus never got the CarPlay
@@ -55,7 +63,7 @@ public class ScrollTest {
             why = e.toString();
         }
         check("invoked".equals(why), "D-086: metalog may invoke wcarhmi.CanvasInput.maybeStart reflectively (" + why + ")");
-        System.out.println((fails == 0 ? "ALL PASS" : fails + " FAILED") + " (marquee)");
+        System.out.println((fails == 0 ? "ALL PASS" : fails + " FAILED") + " (pages)");
         System.exit(fails == 0 ? 0 : 1);
     }
 }

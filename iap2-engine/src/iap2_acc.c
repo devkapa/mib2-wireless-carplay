@@ -159,7 +159,7 @@ int iap2_build_ident(const iap2_acc *a, uint8_t *out, size_t cap)
         csm_u16(&w, 6, 0);               /* MaxGuidanceManeuverStorageCapacity */
         if (rgx) {
             csm_u16(&w, 7, 64);          /* MaxLaneGuidanceDescriptionLength */
-            csm_u16(&w, 8, IAP2_LANE_SETS);   /* MaxLaneGuidanceStorageCapacity */
+            csm_u16(&w, 8, IAP2_LANE_CAP);   /* MaxLaneGuidanceStorageCapacity */
         }
         csm_group_end(&w, g);
     }
@@ -654,16 +654,22 @@ static void on_rg_maneuver(iap2_acc *a, const csm_msg *m)
 {
     csm_param c;
     iap2_rg *r = &a->rg;
-    int idx, i, slot = -1, oldest = 0;
+    int idx, i, slot = -1, isnew;
     if (csm_find(m->params, m->plen, 1, &c) != 0 || c.len < 2) return;
     idx = (c.val[0] << 8) | c.val[1];
-    for (i = 0; i < IAP2_RG_MAN; i++) if (r->man[i].idx == idx) { slot = i; break; }
-    if (slot < 0) {                                         /* a free slot, else the lowest index (the oldest) */
+    for (i = 0; i < IAP2_RG_MAN && slot < 0; i++) if (r->man[i].idx == idx) slot = i;
+    isnew = slot < 0;
+    for (i = 0; i < IAP2_RG_MAN && slot < 0; i++) if (r->man[i].idx < 0) slot = i;
+    if (slot < 0) {   /* D-125: full: a turn already passed goes first, else the farthest one ahead; never one that comes sooner */
+        int far = 0;
         for (i = 0; i < IAP2_RG_MAN; i++) {
-            if (r->man[i].idx < 0) { slot = i; break; }
-            if (r->man[i].idx < r->man[oldest].idx) oldest = i;
+            if (r->man[i].idx < r->cur && (slot < 0 || r->man[i].idx < r->man[slot].idx)) slot = i;
+            if (r->man[i].idx > r->man[far].idx) far = i;
         }
-        if (slot < 0) slot = oldest;
+        if (slot < 0) { if (idx > r->man[far].idx) return; slot = far; }
+    }
+    /* D-125: a message that names the turn's type describes the whole turn: nothing of an earlier route may stay under its index */
+    if (isnew || (csm_find(m->params, m->plen, 3, &c) == 0 && c.len)) {
         memset(&r->man[slot], 0, sizeof r->man[slot]);
         r->man[slot].idx = idx;
         r->man[slot].type = r->man[slot].side = r->man[slot].junction = r->man[slot].dist_unit = -1;
