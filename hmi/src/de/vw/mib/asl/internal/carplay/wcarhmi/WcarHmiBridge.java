@@ -62,6 +62,7 @@ public final class WcarHmiBridge implements Runnable {
     static String[] STACKOFF = new String[]{"/mnt/app/wcar/off", "/fs/sda0/wcarperm.off", "/fs/sdb0/wcarperm.off"};
     static String[] NOCNAV = new String[]{"/fs/sda0/wcarhmi.nocnav", APP + "wcarhmi.nocnav"};   /* D-097: no phone directions on the cluster */
     static String[] NOTEL = new String[]{"/fs/sda0/wcarhmi.notel", APP + "wcarhmi.notel"};   /* D-097: the stock cluster phone screen (no recents, no dialling) */
+    static String ALTOPEN = "/dev/shmem/wcar_altopen.txt";   /* D-133: for wcard_v2: the car's channel for alerts is open */
     static boolean TEL_ENABLED = true;    /* D-097 calls/recents on the cluster; a LinkageError switches it off once */
     static boolean D079_ENABLED = true;   /* host tests switch nav/night/gps off (no navigation/datapool there) */
     static boolean FPS_ENABLED = true;    /* host tests switch the HMI frame-rate change off (no HMI widgets there) */
@@ -256,6 +257,49 @@ public final class WcarHmiBridge implements Runnable {
         private int errors;
         private SimScript2 script;
         private boolean wfirst, known;               // D-129
+        private boolean session;                     // D-133: look for alerts between the polls
+        private String altSaid = "";
+        private StockGate earlyGate;
+
+        /** D-133: the phone's alerts, ten times a second (see AudioFocus.altLook) */
+        private void altLook() {
+            String say = "-";
+            if (this.session && AUDIO_ENABLED) {
+                StatusV2 s = StatusV2.parse(readSmall(STATUS));
+                if (s == null) {
+                    return;                              // being written
+                }
+                try {
+                    say = AudioFocus.altLook(s.alt);
+                } catch (LinkageError e) {
+                    AUDIO_ENABLED = false;
+                    log("audio focus: disabled (" + e + ")");
+                }
+            }
+            if (!say.equals(this.altSaid)) {
+                this.altSaid = say;
+                writeSmall(ALTOPEN, say);
+            }
+        }
+
+        /**
+         * D-133: the phone is usually connected over Bluetooth before our poll loop runs. Asking it for CarPlay
+         * (BtDsi.autoConnect) starts here already: its settling time then passes while our Bluetooth side still starts,
+         * and the request goes out as soon as iap2btd reports that it is there.
+         */
+        private void earlyConnect(boolean nowOn, AslHmiSink.Log logger) {
+            if (!nowOn || !BTSPI_ENABLED || anyExists(NOBTSPI)) {
+                return;
+            }
+            StatusV2 b = StatusV2.parse(readSmall(BT));
+            if (this.earlyGate == null) {
+                this.earlyGate = new StockGate();
+                BtDsi.noout = anyExists(NOBTOUT);
+            }
+            boolean ready = b != null && b.stage >= StatusV2.ARMED && this.earlyGate.wiredIdle();
+            BtDsi.autoConnect(AppConnectList.phoneName(readSmall(PHONES)), ready, b != null && b.stage >= StatusV2.BT_LINK,
+                    logger, System.currentTimeMillis());
+        }
 
         /** D-129: the start delay, but two things do not wait for it: the cable rule (the USB side reports a phone that is
          *  plugged in about 8 s after our start) and the "or wirelessly" wording. */
@@ -272,6 +316,7 @@ public final class WcarHmiBridge implements Runnable {
                     try {
                         this.cableRule(nowOn, StatusV2.OFF, true);
                         AppConnectTarget.tick(false, null, logger);     // no list row yet
+                        this.earlyConnect(nowOn, logger);
                     } catch (LinkageError e) {
                         LIST_ENABLED = false;
                         log("appconnect list: disabled (" + e + ")");
@@ -332,9 +377,10 @@ public final class WcarHmiBridge implements Runnable {
             KeyCapture.register(logger);             // Route-B: hard-key capture + App-Connect canvas re-entry (non-consuming, canvas-gated)
             while (true) {
                 try {
-                    for (int i = 0; i < 5; i++) {    // D-128: one poll = five looks at the CarPlay layer
-                        Thread.sleep(POLL_MS / 5L);
-                        if (this.watching && this.watch.step(probe.look(), System.currentTimeMillis())) {
+                    for (int i = 0; i < 10; i++) {   // D-128: one poll = five looks at the CarPlay layer, ten for alerts
+                        Thread.sleep(POLL_MS / 10L);
+                        this.altLook();
+                        if (this.watching && i % 2 == 1 && this.watch.step(probe.look(), System.currentTimeMillis())) {
                             this.askPicture("return=" + this.watch.returns);
                         }
                     }
@@ -483,6 +529,7 @@ public final class WcarHmiBridge implements Runnable {
                     CanvasTouch.sessionUp = this.on && this.canvas && v.stage >= StatusV2.CONNECTED && v.media && gateIdle && !v.wired;
                     // D-076: song on the App-Connect tile; wheel prev/next to the phone while our CarPlay music plays
                     boolean ours = this.on && v.stage >= StatusV2.CONNECTED && gateIdle && !v.wired;
+                    this.session = ours && !this.noaudio;
                     AppConnectTarget.npTile = ours && !this.nonptile;
                     KeyCapture.mediaActive = ours && v.audio && AudioFocusPolicy.isMedia(v.atype);
                     SiriApplicant.tick(ours, v.speech, now, logger);   // D-087: registered while our session is up
@@ -507,6 +554,7 @@ public final class WcarHmiBridge implements Runnable {
                         // D-097: before policy.step below marks CarPlay active - the cluster's phone functions are
                         // built at that moment and ask WcarTel whether the session is ours
                         try {
+                            WcarTel.named(btName.bluetoothPhoneName().length() > 0 ? btName.bluetoothPhoneName() : v.name);
                             WcarTel.tick(ours && !this.notel, logger);
                         } catch (LinkageError e) {
                             TEL_ENABLED = false;

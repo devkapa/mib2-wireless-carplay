@@ -69,6 +69,8 @@ u32  media_mic_dropped(int slot);                /* bytes lost since the start b
 int  media_audio_write(int slot, const u8 *pcm, u32 bytes);   /* into the slot's pull ring; 0 = queued */
 void media_audio_stop(int slot);
 int  media_audio_active(int slot);
+void media_audio_hold(int slot, int on);     /* D-133: the output gives silence and keeps what is written */
+u32  media_audio_queued(int slot);           /* bytes written and not yet played */
 
 /* process-level teardown (also called on window end / error streak / exit) */
 void media_teardown(void);

@@ -131,7 +131,7 @@ while [ "$w" -lt "${WCAR_WAIT:-150}" ]; do
 done
 if [ "$EARLY" = 1 ]; then
   bt_up || { blog "early: Bluetooth never started - module taken out again"; early_undo; }
-  sleep "${WCAR_SETTLE:-4}"               # nothing to restart: only the hotspot has to be up
+  sleep "${WCAR_SETTLE:-2}"               # nothing to restart: only the hotspot has to be up
 else sleep "${WCAR_SETTLE:-15}"; fi
 T=$w; blog "t=${T}s Bluetooth and hotspot are up"
 # the card with the off file is often readable only now, after Bluetooth has started with the module: undo it all

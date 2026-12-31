@@ -393,7 +393,7 @@ if [ "${W2_BTIAP:-0}" = 1 ]; then
       t=0
       while [ "$t" -lt 20 ]; do
         grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null && break
-        sleep 2; t=$((t+2))
+        sleep 1; t=$((t+1))
       done
       if head -1 "$BTIAP_WRAP" 2>/dev/null | grep -q '^#!' && grep -q 'hash gate passed' "$BTIAP_LOG" 2>/dev/null \
          && grep -q 'threads started' "$BTIAP_LOG" 2>/dev/null && ! grep -q 'DRY-RUN' "$BTIAP_LOG" 2>/dev/null; then BTIAP_EARLY=1
@@ -494,7 +494,7 @@ if uap_chan t0 2>/dev/null; then :; else
   }
 fi
 echo "# written by install.sh $(date 2>/dev/null); read by uninstall.sh" > "$HS"
-{ echo "== before (t=0)"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_before.txt" 2>&1
+[ "${W2_PERM:-0}" = 1 ] || { echo "== before (t=0)"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_before.txt" 2>&1
 uap_chan before || log "hotspot: WARNING channel readback failed (see uap_chan_before.txt)"
 CH0="$CH"; BAND0="$BAND"; APCH="$CH"
 log "hotspot: uap0 now channel=${CH0:-?} band=${BAND0:-?} mode=${CMODE:-?}"
@@ -509,7 +509,8 @@ tune24() {   # $1 = the 2.4 GHz channel; leaves the BSS started
   uap sys_cfg_channel_ext "$1" 0 0 >> "$LOG" 2>&1 || uap sys_cfg_channel_ext "$1" >> "$LOG" 2>&1
   uap sys_cfg_tx_power "${W2_24TXP:-15}" >> "$LOG" 2>&1
   uap bss_start >> "$LOG" 2>&1
-  sleep 2; uap_chan tune24
+  # D-133: it is usually up after a second; "did not hold" only after three
+  for n in 1 2 3; do sleep 1; uap_chan tune24; [ "$CH" = "$1" ] && bss_started && break; done
   if [ "$CH" != "$1" ] || ! bss_started; then
     log "hotspot: 2.4 GHz tuning did not hold (channel=${CH:-?}) - stock channel form back"
     uap bss_stop >> "$LOG" 2>&1; uap sys_cfg_channel_ext "$1" >> "$LOG" 2>&1; uap bss_start >> "$LOG" 2>&1
@@ -730,8 +731,8 @@ if [ "${W2_APPLEIE:-1}" = 1 ]; then
 else log "hotspot: Apple IE disabled (W2_APPLEIE=0)"; fi
 if [ "${W2_IE107:-1}" = 1 ]; then ie_add i107 "0x6b03000a01"   # ANO 0x00, venue group 0x0A (vehicular), type 0x01 (automobile)
 else log "hotspot: IE 107 disabled (W2_IE107=0)"; fi
-{ echo "== after apply"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_after.txt" 2>&1
-log "hotspot: readback in hotspot_after.txt (before: hotspot_before.txt); AP channel for 0x5703 = ${APCH:-?}"
+[ "${W2_PERM:-0}" = 1 ] || { echo "== after apply"; uap sys_cfg_bss_status; uap sys_cfg_channel_ext; uap sys_cfg_rates; uap sys_cfg_custom_ie; } > "$W2/hotspot_after.txt" 2>&1
+log "+$((${WCAR_T0:-0} + ${SECONDS:-0})) hotspot: readback in hotspot_after.txt (before: hotspot_before.txt); AP channel for 0x5703 = ${APCH:-?}"
 sync
 
 # D-092: the channel 0x5703 announces follows the AP (iap2btd --apch re-reads this file at every 5702; the lab moves
@@ -840,6 +841,7 @@ case "$LIVEPASS" in *\\*) LIVEPASS=""; log "ap: live passphrase contains a backs
 LIVEPROTO=$(uap sys_cfg_protocol 2>/dev/null | sed -n 's/^[Pp][Rr][Oo][Tt][Oo][Cc][Oo][Ll] = *//p' | sed 's/ *$//' | head -1)   # prints "PROTOCOL = WPA2 " (trial 18)
 # raw readouts for the next ingest (trial 17 printed protocol '?'): no secrets in either command
 # (trial 18: the owner never saw the network in the phone's Wi-Fi list -> visibility settings too)
+[ "${W2_PERM:-0}" = 1 ] ||   # D-133: a dozen calls for the record only; not in every start
 { echo "== sys_cfg_protocol"; uap sys_cfg_protocol; echo "== sys_cfg_pwk_cipher"; uap sys_cfg_pwk_cipher
   echo "== sys_cfg_gwk_cipher"; uap sys_cfg_gwk_cipher; echo "== sys_cfg_auth"; uap sys_cfg_auth
   echo "== sys_cfg_80211d"; uap sys_cfg_80211d; echo "== sys_cfg_bcast_ssid_ctl"; uap sys_cfg_bcast_ssid_ctl
@@ -977,8 +979,14 @@ start_mdnsd() {   # factory recipe (FACT-VEHICLE, v1.0 drive)
   rm -rf "$MDNSD_RUN"; mkdir -p "$MDNSD_RUN"; chmod a+w "$MDNSD_RUN"
   MDNS_DIRECTLINK_IFACE=uap0 mDNSPlatformDefaultProbeCountForTypeUnique=0 \
     "$MDNSD_BIN" >> "$W2/mdnsd.out" 2>&1 &
-  sleep 2
+  MDNS_AT=${SECONDS:-0}
 }
+mdnsd_settle() {   # D-133: its two seconds pass while iap2btd starts; only the receiver needs mdnsd
+  [ -n "$MDNS_AT" ] || return 0
+  for n in 1 2; do [ $((${SECONDS:-0} - MDNS_AT)) -lt 2 ] && sleep 1; done
+  MDNS_AT=""
+}
+MDNS_AT=""
 pidin arg 2>/dev/null | grep -q '[m]dnsd' || start_mdnsd
 pidin arg 2>/dev/null | grep '[m]dnsd' > "$W2/mdnsd.pidin" 2>&1
 
@@ -1237,7 +1245,7 @@ poll_tick() {
     MDNS_GONE=$((MDNS_GONE+POLL))
     if [ "$MDNS_GONE" -ge 6 ] && [ "$MDNS_STARTS" -lt 20 ]; then
       MDNS_STARTS=$((MDNS_STARTS+1)); ev "mdnsd absent ${MDNS_GONE}s with no wired session: starting it (#$MDNS_STARTS)"
-      start_mdnsd; MDNS_GONE=0
+      start_mdnsd; mdnsd_settle; MDNS_GONE=0
     fi
   else MDNS_GONE=0; fi
   set -- $IPOD; last=""; for p in "$@"; do last="$p"; done   # newest instance = last listed
@@ -1422,6 +1430,7 @@ session() {
   rm -f "$SHMEM/wcar_btclose.req"                  # D-078: never start with a stale close request
   [ "${W2_NIGHT:-1}" = 1 ] && FLAGS="$FLAGS -g $SHMEM/wcar_night.txt"   # D-079: the car's day/night (stage H writes it)
   [ "${W2_NAV:-1}" = 1 ] && FLAGS="$FLAGS -k $SHMEM/wcar_nav.req"       # D-079: car navigation take/give back (stage H)
+  rm -f "$SHMEM/wcar_altopen.txt"                  # D-133: the HMI writes it again within a poll
   rm -f "$SHMEM/wcar_audio.req"                    # D-089: never start with a stale take request
   [ "${W2_AUDTAKE:-1}" = 1 ] && FLAGS="$FLAGS -j $SHMEM/wcar_audio.req"  # D-089: the car took the main audio (stage H)
   [ "${W2_BTCLOSE:-0}" = 1 ] && FLAGS="$FLAGS -N $SHMEM/wcar_btclose.req"   # D-078: close our iAP2 BT link on disableBluetooth
@@ -1450,6 +1459,7 @@ session() {
   APUP=1; ARM_ERR=""
   arm_write 1 ""
   log "status v2: run=$RUN arm=$ARMF bt=$BTFILE air=$STATUS"
+  mdnsd_settle
   "$W2/wcard_v2" -p "${W2_PORT:-5100}" -s "$W2" -l "$W2/wcard_v2.log" -S "$STATUS" -R "$RUN" -n "${W2_NAME:-MIB2 K4525}" -W "$1" -H "$2" $FLAGS &
   DPID=$!
   echo "$DPID" > "$W2/wcard_v2.pid"

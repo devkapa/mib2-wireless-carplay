@@ -325,6 +325,7 @@ typedef struct {
     iap2_comm comm;                /* D-090 */
     iap2_tel tel;                  /* D-097 */
     uint32_t tel_last_ms;
+    uint32_t rg_logged;            /* D-133: 5201 field lists written to the log so far */
     uint32_t comm_logged;          /* D-090: 4158 parameter dumps written to the log so far */
     int loc_mask;                  /* D-079: phone's FFFA subscription, bit 0 GGA, bit 1 RMC (0 = none) */
     uint32_t loc_min_ms, loc_last_ms, loc_last_seq, loc_last_log;

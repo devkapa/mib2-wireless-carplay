@@ -18,6 +18,7 @@ import de.vw.mib.bap.mqbab2.common.arrays.FsgArrayListGenericIdGenerator;
 import de.vw.mib.bap.mqbab2.common.arrays.FsgArrayMessageBlockingRequestTracker;
 import de.vw.mib.bap.mqbab2.common.arrays.FsgArrayMessageBlockingTracker;
 import de.vw.mib.bap.mqbab2.common.arrays.FsgArrayRequestData;
+import de.vw.mib.bap.mqbab2.generated.telephone.serializer.ActiveUser_Status;
 import de.vw.mib.bap.mqbab2.generated.telephone.serializer.DialNumber_Result;
 import de.vw.mib.bap.mqbab2.generated.telephone.serializer.DialNumber_StartResult;
 import de.vw.mib.bap.mqbab2.generated.telephone.serializer.FSG_OperationState_Status;
@@ -181,6 +182,19 @@ final class WcarTelStages {
 
         public void uninitialize() {
             WcarTel.stage(this.getFunctionId(), this.wake, false);
+        }
+    }
+
+    /** D-133: whose phone it is. A Bluetooth phone shows its own name here, stock CarPlay always "Apple CarPlay" */
+    static final class User extends Live {
+        public int getFunctionId() {
+            return 17;
+        }
+
+        BAPEntity compute() {
+            ActiveUser_Status s = (ActiveUser_Status) this.context.dequeueBAPEntity(this, ActiveUser_Status.class);
+            s.userName.setContent(WcarTel.userName());
+            return s;
         }
     }
 

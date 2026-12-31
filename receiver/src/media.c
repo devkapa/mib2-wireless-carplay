@@ -95,6 +95,7 @@ typedef struct {
     u32 mic_head, mic_count, mic_drop;
     u32 overflows;               /* D-081: ring-full drops (logged every 200th) */
     cushion cu;                  /* D-125 */
+    int hold;                    /* D-133: collect, play nothing yet */
 } aslot;
 static aslot A[AUD_SLOTS];
 
@@ -297,7 +298,7 @@ static void out_cb(unsigned int frames, u64 now_ticks, void *buf, unsigned int b
     if (!buf || !bytes || !a) return;
     u8 *dst = (u8 *)buf;
     pthread_mutex_lock(&a->mu);
-    u32 n = cushion_take(&a->cu, a->count, bytes);
+    u32 n = a->hold ? 0 : cushion_take(&a->cu, a->count, bytes);
     u32 first = sizeof(a->ring) - a->head;
     if (first > n) first = n;
     memcpy(dst, a->ring + a->head, first);
@@ -384,7 +385,7 @@ int media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 chan
         if (mlog) mlog("media: audio slot %d: capture enabled (input=1 -> %d) for the phone's microphone uplink\n", slot, ir);
     }
     cushion_init(&a->cu, rate, channels, input ? 60 : slot ? 80 : 150);   /* ms; a call must not lag */
-    pthread_mutex_lock(&a->mu); a->head = a->count = 0; a->mic_head = a->mic_count = a->mic_drop = 0; pthread_mutex_unlock(&a->mu);
+    pthread_mutex_lock(&a->mu); a->hold = 0; a->head = a->count = 0; a->mic_head = a->mic_count = a->mic_drop = 0; pthread_mutex_unlock(&a->mu);
     r = f_ASCheckPrepare(a->aud);
     if (mlog) mlog("media: audio slot %d: AudioStreamPrepare -> %d (stream %u, %s, %u Hz x%u; ACK callback answers itself)\n",
                    slot, r, stype, atype ? atype : "-", rate, channels);
@@ -435,6 +436,19 @@ void media_audio_stop(int slot)
 
 int media_audio_active(int slot) { return slot >= 0 && slot < AUD_SLOTS && A[slot].aud != 0; }
 
+void media_audio_hold(int slot, int on)
+{
+    if (slot < 0 || slot >= AUD_SLOTS) return;
+    pthread_mutex_lock(&A[slot].mu); A[slot].hold = on; pthread_mutex_unlock(&A[slot].mu);
+}
+
+u32 media_audio_queued(int slot)
+{
+    if (!media_audio_active(slot)) return 0;
+    pthread_mutex_lock(&A[slot].mu); u32 n = A[slot].count; pthread_mutex_unlock(&A[slot].mu);
+    return n;
+}
+
 void media_teardown(void)
 {
     media_screen_stop();
@@ -462,19 +476,23 @@ void media_screen_stop(void) {}
 int  media_screen_active(void) { return 0; }
 /* host: WCAR_HOST_FAKE_AUDIO=1 makes the audio outputs "start" (PCM is counted) and the capture deliver a 20 ms
  * block of a known pattern per call, so the loopback can check the microphone uplink end to end */
-static int fake_on[2], fake_in[2];
+static int fake_on[2], fake_in[2], fake_hold[2];
+static u32 fake_q[2], fake_bpms[2]; static long fake_t[2];
+static void fake_play(int s) { long t = now_ms(); u32 n = (u32)(t - fake_t[s]) * fake_bpms[s]; fake_t[s] = t; if (!fake_hold[s]) fake_q[s] -= n < fake_q[s] ? n : fake_q[s]; }
 static int fake_audio(void) { const char *e = getenv("WCAR_HOST_FAKE_AUDIO"); return e && e[0] == '1'; }
 int  media_audio_start(int slot, u32 stype, const char *atype, u32 rate, u32 channels, int input)
 {
-    (void)stype; (void)atype; (void)rate; (void)channels;
+    (void)stype; (void)atype;
     if (!fake_audio() || slot < 0 || slot > 1) return -1;
-    fake_on[slot] = 1; fake_in[slot] = input;
+    fake_on[slot] = 1; fake_in[slot] = input; fake_hold[slot] = 0; fake_q[slot] = 0; fake_bpms[slot] = rate * channels * 2u / 1000u; fake_t[slot] = now_ms();
     if (mlog) mlog("media: host fake audio slot %d started (input=%d)\n", slot, input);
     return 0;
 }
-int  media_audio_write(int slot, const u8 *pcm, u32 bytes) { (void)pcm; if (slot < 0 || slot > 1 || !fake_on[slot]) return -1; pcm_written += bytes; return 0; }
+int  media_audio_write(int slot, const u8 *pcm, u32 bytes) { (void)pcm; if (slot < 0 || slot > 1 || !fake_on[slot]) return -1; fake_play(slot); fake_q[slot] += bytes; pcm_written += bytes; return 0; }
 void media_audio_stop(int slot) { if (slot >= 0 && slot <= 1) fake_on[slot] = fake_in[slot] = 0; }
 int  media_audio_active(int slot) { return slot >= 0 && slot <= 1 && fake_on[slot]; }
+void media_audio_hold(int slot, int on) { if (media_audio_active(slot)) { fake_play(slot); fake_hold[slot] = on; } }
+u32  media_audio_queued(int slot) { if (!media_audio_active(slot)) return 0; fake_play(slot); return fake_q[slot]; }
 u32  media_mic_read(int slot, u8 *out, u32 cap)
 {
     static long last[2];

@@ -209,8 +209,8 @@ final class BtDsi {
      * never written.
      */
     static String CONNECT_REQ = "/dev/shmem/wcar_btconnect.req";
-    static final long AUTO_POLL_MS = 2000L;
-    static final long AUTO_SETTLE_MS = 4000L;   // a phone that opens iAP2 itself does so within this
+    static final long AUTO_POLL_MS = 1000L;
+    static final long AUTO_SETTLE_MS = 2500L;   // a phone that opens iAP2 itself does so within this (D-133: was 4 s; libbtiap drops a late request)
     static final int AUTO_NONE = 0;
     static final int AUTO_REQUEST = 1;
     /** D-088: marker wcarhmi.nobtout - no connect_out requests */
@@ -291,7 +291,7 @@ final class BtDsi {
                     int svc = dev == null ? 0 : ((Integer) dev[1]).intValue();
                     if (autoStep(svc, allowed && !noout, linked, now) == AUTO_REQUEST) {
                         requestIap((String) dev[0], "the phone has been connected over Bluetooth for "
-                                + (AUTO_SETTLE_MS / 1000L) + " s (services 0x" + Integer.toHexString(svc)
+                                + (AUTO_SETTLE_MS / 100L) + "00 ms (services 0x" + Integer.toHexString(svc)
                                 + ") with no iAP2 link", log);
                     }
                     autoErr = "";

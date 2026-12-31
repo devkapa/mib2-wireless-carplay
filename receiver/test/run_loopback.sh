@@ -200,7 +200,7 @@ WCAR_HOST_FAKE_AUDIO=1 "$bin" -p $port2 -s "$tmp2" -c 3939 -X -G 800,480,8,0 -M 
 pid2=$!
 trap 'kill $pid 2>/dev/null || true; kill $pid2 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$tmp" "$tmp2"' EXIT
 sleep 2
-WCAR_HOST_FAKE_AUDIO=1 WCAR_EXPECT_DISPLAY=1264x640x216x110 python3 "$here/test/loopback_media.py" $port2 3939 50247
+WCAR_ALERT_DIR="$tmp2" WCAR_HOST_FAKE_AUDIO=1 WCAR_EXPECT_DISPLAY=1264x640x216x110 python3 "$here/test/loopback_media.py" $port2 3939 50247
 for pat in 'timing: answered request from port' 'timing: offset 00000001\.[78][0-9a-f]* (phone - ours' \
            'timing: phone timingPort 50247 recorded' \
            'screen: video config #1 at +[0-9]* ms: 1264x640, avcC 26 bytes (profile 100 level 31, NAL length 4)' \
@@ -216,6 +216,8 @@ for pat in 'timing: answered request from port' 'timing: offset 00000001\.[78][0
            'SETUP: stream altAudio(101) audioType=default format=0x20000000 spf=0 audioLatencyMs=0 -> dataPort=[0-9]* controlPort=[0-9]* (Opus 24000 Hz x1: libopus-decoded to PCM)' \
            'opus: stream 101 packet 1: [0-9]* bytes -> 480 frames (24000 Hz x1, 0 refused so far)' \
            'media: first PCM on audio slot 1 ([0-9]* bytes) - starting the output (stream 101, default, 24000 Hz x1)' \
+           "alert: waiting for the car's channel" "alert: the car's channel is open after 1[0-9][0-9] ms - playing" 'alert: NO answer from the HMI after 15[0-9][0-9] ms - playing' \
+           'alert: the phone closed the stream, [0-9]* bytes still to play' 'alert: played to its end$' \
            'media: first PCM on audio slot 0 ([0-9]* bytes) - starting the output (stream 102, media, 48000 Hz x2)' \
            'media: microphone uplink on slot 0 started -> the phone.s port [0-9]* (320 samples/packet, IPv4, S16BE PCM)' \
            'SETUP: stream mainAudio(100): the phone takes our microphone at its port [0-9]* (480 samples/packet, Opus)' \

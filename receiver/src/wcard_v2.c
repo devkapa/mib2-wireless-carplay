@@ -29,6 +29,7 @@
 #include "mfi.h"
 #include "timing.h"
 #include "media.h"
+#include "alert.h"
 #include "micres.h"
 #include "content.h"
 #include "carplay_input.h"
@@ -165,8 +166,11 @@ static struct {
     u32  start_fails;                     /* D-085: consecutive stock-output start failures (retry every 3 s, not per packet) */
     long start_fail_ms;
 } g_as[2] = { { .stype = -1, .atype = "-", .last_ms = -100000L }, { .stype = -1, .atype = "-", .last_ms = -100000L } };
+static u32 g_alt_rate, g_alt_ch;          /* what the alt output runs with */
+static alert_st g_alert;                  /* D-133: the alt slot waits for the car's channel and plays to its end */
 static int aud_slot_of(int stype) { return stype == 101 ? MEDIA_AUD_ALT : MEDIA_AUD_MAIN; }
 static void aud_slot_reset(int slot, const char *why);
+#define AUD_GONE "its stream was torn down"
 
 /* ------------------------------------------------------------- randomness */
 static int sys_rng(u8 *out, u32 n)
@@ -309,9 +313,52 @@ static void status_write(int bump)
     fd = open(g_statusfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) { write(fd, b, (size_t)n); close(fd); }
 }
+/* D-133: what the HMI says about the car's own channel for alerts (next to the status file): "0" not open, "1" open */
+static int alt_open(void)
+{
+    char p[200], b[4];
+    const char *e = 0;
+    for (const char *q = g_statusfile; q && *q; q++) if (*q == '/') e = q;
+    if (!e || (size_t)(e - g_statusfile) + 20 > sizeof(p)) return -1;
+    size_t n = (size_t)(e - g_statusfile) + 1;
+    memcpy(p, g_statusfile, n);
+    memcpy(p + n, "wcar_altopen.txt", 17);
+    int fd = open(p, O_RDONLY);
+    if (fd < 0) return -1;
+    int r = (int)read(fd, b, 1);
+    close(fd);
+    return r == 1 && b[0] == '1' ? 1 : r == 1 && b[0] == '0' ? 0 : -1;
+}
+static void alt_flag(int f) { if (g_as[MEDIA_AUD_ALT].flag != f) { g_as[MEDIA_AUD_ALT].flag = f; status_write(1); } }
+/* every turn of the main loop: let a waiting sound go, stop the output once the rest of a closed stream has played */
+static void alert_tick(long now)
+{
+    if (g_alert.held) {
+        int r = alert_release(&g_alert, alt_open(), now);
+        if (r) {
+            media_audio_hold(MEDIA_AUD_ALT, 0);
+            wlog("alert: %s after %ld ms - playing (%u bytes were waiting)\n", r == 1 ? "the car's channel is open" : "NO answer from the HMI",
+                 now - g_alert.since, media_audio_queued(MEDIA_AUD_ALT));
+        }
+    }
+    if (g_alert.drain && !g_alert.held && (!media_audio_queued(MEDIA_AUD_ALT) || now >= g_alert.drain)) {
+        wlog("alert: played to its end%s\n", now >= g_alert.drain ? " (time limit)" : "");
+        g_alert.drain = 0;
+        media_audio_stop(MEDIA_AUD_ALT);
+    }
+    alt_flag(alert_wanted(&g_alert, media_audio_active(MEDIA_AUD_ALT), g_as[MEDIA_AUD_ALT].last_ms, now));
+}
 static void aud_slot_reset(int slot, const char *why)
 {
-    if (media_audio_active(slot)) {
+    int drain = 0;
+    if (slot == MEDIA_AUD_ALT) {
+        if (why && !strcmp(why, AUD_GONE) && media_audio_active(slot) && media_audio_queued(slot)) {
+            if (!g_alert.drain) g_alert.drain = now_ms() + ALERT_DRAIN_MS;
+            drain = 1;
+            wlog("alert: the phone closed the stream, %u bytes still to play\n", media_audio_queued(slot));
+        } else { g_alert.held = 0; g_alert.drain = 0; g_alert.early = 0; }
+    }
+    if (media_audio_active(slot) && !drain) {
         if (why) wlog("media: audio slot %d stopped - %s\n", slot, why);
         media_audio_stop(slot);
     }
@@ -328,7 +375,7 @@ static void aud_slot_reset(int slot, const char *why)
     g_as[slot].mic_opus = 0; g_as[slot].mic_enc_us = 0; g_as[slot].mic_enc_n = 0;
     g_as[slot].start_fails = 0;
     scopy(g_as[slot].atype, sizeof(g_as[slot].atype), "-");
-    if (g_as[slot].flag) { g_as[slot].flag = 0; status_write(1); }
+    if (g_as[slot].flag && !drain) { g_as[slot].flag = 0; status_write(1); }
 }
 static int any_session(void)
 {
@@ -387,6 +434,12 @@ static void set_state(int conn, const char *state, const char *detail)
     }
     if (!strcmp(state, "SESSION") || !strcmp(state, "STREAM_SETUP")) set_err("");   /* a new attempt clears */
     int ui_bump = 0;
+    /* D-133: an alert is coming; the first sound follows ~100 ms later. The HMI opens the car's channel now */
+    if (g_media && !strcmp(state, "STREAM_SETUP") && detail && !strncmp(detail, "altAudio", 8)) {
+        g_alert.early = now_ms() + ALERT_EARLY_MS;
+        g_as[MEDIA_AUD_ALT].flag = 1;                            /* written with the status below */
+        ui_bump = 1;
+    }
     if (!strcmp(state, "BT_DISABLE")) {
         if (detail && mac_text_ok(detail)) {
             scopy(g_cpbt, sizeof(g_cpbt), detail);
@@ -886,7 +939,7 @@ static void aux_close(int i, const char *why)
     }
     if (g_aux[i].proto == SP_UDP && !strcmp(g_aux[i].purpose, "audio-data") && g_aux[i].conn == g_media_owner_conn &&
         g_as[aud_slot_of(g_aux[i].stype)].stype == g_aux[i].stype && !g_aux[i].v6)
-        aud_slot_reset(aud_slot_of(g_aux[i].stype), "its stream was torn down");
+        aud_slot_reset(aud_slot_of(g_aux[i].stype), AUD_GONE);
     if (i == g_scr.aux) {
         cps_screen *p = &g_scr.p;
         wlog("screen: stream closed - %llu bytes, %u config(s), %u frame(s) (%u in the clear), %u auth-failed, %u resync, %u oversized, %u other%s\n",
@@ -2013,6 +2066,10 @@ static void media_drain(long now)
     }
     for (int sl = 0; sl < 2; sl++) {
         while (g_as[sl].stype >= 0 && content_audio_next_ch(sl, &au)) {
+            if (sl == MEDIA_AUD_ALT && g_alert.drain) {          /* the next alert while the last one still plays */
+                g_alert.drain = 0;
+                if (g_alt_rate != g_as[sl].rate || g_alt_ch != g_as[sl].ch) media_audio_stop(sl);
+            }
             if (!media_audio_active(sl)) {
                 /* D-085: after a failed start, retry every 3 s; the PCM in between is dropped (trial 36 rebuilt a stock
                  * AudioStream for every packet, 3531 times in 96 s, each failing the same way) */
@@ -2030,12 +2087,18 @@ static void media_drain(long now)
                 }
                 if (g_as[sl].start_fails) wlog("media: audio slot %d: the stock output started after %u failed start(s)\n", sl, g_as[sl].start_fails);
                 g_as[sl].start_fails = 0;
+                if (sl == MEDIA_AUD_ALT) { g_alt_rate = g_as[sl].rate; g_alt_ch = g_as[sl].ch; g_as[sl].last_ms = -100000L; g_alert.held = 0; }
             }
-            if (media_audio_write(sl, au.data, au.len) == 0) g_as[sl].last_ms = now;
+            if (sl == MEDIA_AUD_ALT && now - g_as[sl].last_ms >= 1000 && !media_audio_queued(sl) && alert_begin(&g_alert, alt_open(), now)) {
+                media_audio_hold(sl, 1);
+                wlog("alert: waiting for the car's channel\n");
+            }
+            if (media_audio_write(sl, au.data, au.len) == 0) { g_as[sl].last_ms = now; if (sl == MEDIA_AUD_ALT) g_alert.early = 0; }
         }
         if (g_as[sl].mic_port && media_audio_active(sl)) mic_uplink(sl);
         /* status audio=/atype= (main) and alt=/alttype= for the stage-H audio focus (D-068 contract): 1 while PCM
          * reached that stock output in the last second; a change is published at once */
+        if (sl == MEDIA_AUD_ALT) continue;                       /* alert_tick */
         int af = media_audio_active(sl) && now - g_as[sl].last_ms < 1000;
         if (af != g_as[sl].flag) { g_as[sl].flag = af; status_write(1); }
     }
@@ -2363,6 +2426,7 @@ int main(int argc, char **argv)
         wtimeval tv; tv.tv_sec = 1; tv.tv_usec = 0;
         /* D-130: the microphone has no socket that wakes us; its packets must not wait for the phone's */
         for (int i = 0; i < 2; i++) if (g_as[i].mic_port && media_audio_active(i)) { tv.tv_sec = 0; tv.tv_usec = 10000; }
+        if ((g_alert.held || g_alert.drain || g_as[MEDIA_AUD_ALT].flag) && tv.tv_sec) { tv.tv_sec = 0; tv.tv_usec = 20000; }
         int sr = select(maxfd + 1, &rf, 0, 0, &tv);
         long now = now_ms();
         if (sr > 0) for (int i = 0; i < nm; i++) if (FD_ISSET(mfds[i], &rf)) mdns_process(mfds[i]);
@@ -2445,6 +2509,7 @@ int main(int argc, char **argv)
         }
         status_heartbeat(now);
         media_drain(now);
+        if (g_media) alert_tick(now);
     }
     return 0;
 }

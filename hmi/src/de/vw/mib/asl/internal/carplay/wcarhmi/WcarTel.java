@@ -54,7 +54,8 @@ public final class WcarTel {
     private static int seq;
     private static long missedAfter = -1;           // the newest call the driver knows of; -1 = no list seen this session
     private static final Runnable[] stages = new Runnable[64];   // the live cluster functions of ours, by function id
-    private static String told43 = "", told45 = "", told60 = "";
+    private static String told17 = "", told43 = "", told45 = "", told60 = "";
+    private static volatile String phone = "";      // D-133: the phone's own name; never logged
 
     private WcarTel() {
     }
@@ -94,6 +95,7 @@ public final class WcarTel {
             }
         }
         ours = true;
+        told17 = tell(17, told17, phone);
         told43 = tell(43, told43, battery() + (batteryLow() ? "!" : ""));
         told45 = tell(45, told45, "" + missed());
         told60 = tell(60, told60, key(favouriteRows()));
@@ -133,6 +135,19 @@ public final class WcarTel {
     public static int battery() {
         int b = snap.battery;
         return b < 0 || b > 100 ? 254 : b < 20 ? 19 : b < 40 ? 39 : b < 60 ? 59 : b < 80 ? 79 : 100;
+    }
+
+    /** D-133, poller: the phone's name as the driver set it on the phone ("" = not known yet: the last one stays) */
+    static void named(String n) {
+        if (n != null && n.trim().length() > 0) {
+            phone = n.trim();
+        }
+    }
+
+    /** the name for the cluster's phone screen; the car's own text until the phone's name is known */
+    public static String userName() {
+        String n = phone;
+        return n.length() > 0 ? n : "Apple CarPlay";
     }
 
     public static boolean batteryLow() {

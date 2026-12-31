@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include "media.h"
 #include "cushion.h"
+#include "alert.h"
 
 static u32 rd32(const u8 *p) { return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
 
@@ -52,6 +53,21 @@ int main(void)
         }
         T_OK(started && holes == 0 && c.dry == 0, "late packets make no holes (%u, dry %u)", holes, c.dry);
         cushion_init(&c, 16000, 1, 60); T_OK(c.want == 1920, "a call waits 60 ms only");
+    }
+    /* D-133 alerts wait for the car's own sound channel */
+    {
+        alert_st a; memset(&a, 0, sizeof a);
+        T_OK(!alert_begin(&a, -1, 100) && !alert_begin(&a, 1, 100), "nobody tells us, or open already: no waiting");
+        T_OK(alert_begin(&a, 0, 1000) && a.held && !alert_begin(&a, 0, 1010), "not open: wait, once");
+        T_OK(alert_release(&a, 0, 2499) == 0 && a.held && alert_wanted(&a, 1, -100000, 2499), "waiting is wanted too");
+        T_OK(alert_release(&a, 1, 1400) == 1 && !a.held, "open: play");
+        alert_begin(&a, 0, 1000);
+        T_OK(alert_release(&a, 0, 1000 + ALERT_HOLD_MS) == 2 && !a.held, "no answer: play anyway");
+        alert_begin(&a, 0, 1000);
+        T_OK(alert_release(&a, -1, 1001) == 1, "the HMI went away: play");
+        T_OK(!alert_wanted(&a, 0, 0, 5000) && alert_wanted(&a, 1, 4500, 5000) && !alert_wanted(&a, 1, 4000, 5000), "sound of the last second");
+        a.early = 6000; T_OK(alert_wanted(&a, 0, 0, 5999) && !alert_wanted(&a, 0, 0, 6000), "announced before the first sound");
+        a.early = 0; a.drain = 9000; T_OK(alert_wanted(&a, 1, 0, 8000) && !alert_wanted(&a, 0, 0, 8000), "the rest is still playing");
     }
     return t_done("test_media");
 }

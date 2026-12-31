@@ -53,6 +53,7 @@ final class AudioFocus extends AbstractTarget {
     private static volatile Snapshot snap = new Snapshot();
     private static volatile boolean pending;
     private static AslHmiSink.Log log;
+    private static volatile boolean altOpen;          // D-133: the car's channel for alerts is open and ours
 
     /** poll-thread inputs, handed over as one immutable object */
     static final class Snapshot {
@@ -115,6 +116,37 @@ final class AudioFocus extends AbstractTarget {
         s.audio = audio;
         s.atype = atype == null ? "-" : atype;
         s.alt = altOn;
+        deliver(s);
+    }
+
+    /**
+     * D-133, poll thread, ten times a second in a session: an alert (Waze) is often shorter than the one-second poll. Its
+     * announcement goes to the CarPlay task at once, and again until the car has opened the channel.
+     * @return what wcard_v2 is told: "1" open, "0" not yet (it holds the sound back), "-" we do not open one
+     */
+    static synchronized String altLook(boolean altOn) {
+        Snapshot o = snap;
+        if (failed || !o.enabled) {
+            return "-";
+        }
+        if (o.alt != altOn || altOn && !altOpen) {
+            Snapshot s = new Snapshot();
+            s.maud = o.maud;
+            s.commEnabled = o.commEnabled;
+            s.comm = o.comm;
+            s.mediaDesire = o.mediaDesire;
+            s.enabled = true;
+            s.audio = o.audio;
+            s.atype = o.atype;
+            s.alt = altOn;
+            deliver(s);
+        }
+        return altOpen ? "1" : "0";
+    }
+
+    private static void deliver(Snapshot s) {
+        boolean enabled = s.enabled, audio = s.audio, altOn = s.alt, commEnabled = s.commEnabled;
+        CommFeed.Comm comm = s.comm;
         snap = s;
         if (failed) {
             return;
@@ -263,6 +295,7 @@ final class AudioFocus extends AbstractTarget {
         // ---- alt + the non-media main types
         String t = in.atype;
         this.channel(this.alt, in.enabled, in.alt, s.connected, p, a, now);
+        altOpen = this.alt.isHeld() && p.getCurrentSoundStatus(155) == 3;
         this.channel(this.alert, in.enabled, in.audio && "alert".equals(t), s.connected, p, a, now);
         this.channel(this.tel, in.enabled, in.audio && "telephony".equals(t), s.connected, p, a, now);
         this.channel(this.speech, in.enabled, in.audio && "speechRecognition".equals(t), s.connected, p, a, now);

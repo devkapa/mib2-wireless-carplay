@@ -357,6 +357,34 @@ for seq, ln in enumerate(olens[:10]):
 au4.close()
 time.sleep(0.3)
 print('stream 101: 10 sealed Opus packets sent (24 kHz)')
+# 7b. D-133: an alert waits for the car's channel (the HMI's wcar_altopen.txt) and plays to its end
+alt_dir = os.environ.get('WCAR_ALERT_DIR')
+if alt_dir:
+    def alt_status(): return re.search(r'^alt=(\d)$', open(alt_dir + '/status.txt').read(), re.M).group(1)
+    def alt_say(v): open(alt_dir + '/wcar_altopen.txt', 'w').write(v)
+    def alert(cid, answer, close):
+        alt_say('0')
+        s7 = {'streams': [{'type': 101, 'audioType': 'default', 'audioFormat': 0x20000000, 'streamConnectionID': cid}]}
+        h, b = c.rtsp('SETUP', 'rtsp://127.0.0.1/1', plistlib.dumps(s7, fmt=plistlib.FMT_BINARY))
+        assert h.startswith(b'RTSP/1.0 200'), h
+        port7 = {d['type']: d for d in plistlib.loads(b)['streams']}[101]['dataPort']
+        time.sleep(0.1); assert alt_status() == '1', 'alt=1 must be there before the first sound'
+        k7 = ds_key(cid); u7 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); off7 = 0
+        for q, ln7 in enumerate(olens[:10]):
+            rtp7 = bytes([0x80, 0x65]) + struct.pack('>HII', 100 + q, 480 * q, 0x0a0b0c0d)
+            u7.sendto(rtp7 + ChaCha20Poly1305(k7).encrypt(nonce64(q), oblob[off7:off7 + ln7], rtp7[4:]) + struct.pack('<Q', q), ('127.0.0.1', port7))
+            off7 += ln7; time.sleep(0.02)
+            if q == 6 and answer: alt_say('1')
+        if close:
+            h, b = c.rtsp('TEARDOWN', 'rtsp://127.0.0.1/1', plistlib.dumps({'streams': [{'type': 101}]}, fmt=plistlib.FMT_BINARY))
+            assert h.startswith(b'RTSP/1.0 200'), h
+        u7.close()
+    time.sleep(1.2)
+    alert(90, True, True); assert alt_status() == '1', 'the rest is still playing'
+    time.sleep(0.6); assert alt_status() == '0', 'played: the channel may close'
+    alert(91, False, True); time.sleep(2.2); assert alt_status() == '0'
+    os.remove(alt_dir + '/wcar_altopen.txt')
+    print('alerts: announced before the first sound, held for the channel, played to the end; without an answer after 1.5 s')
 # 8. D-084: Siri as wireless CarPlay negotiates it with an Opus microphone offer - stream 100 speechRecognition, Opus
 #    24 kHz (0x20000000) both ways, the phone's own dataPort for our microphone. The daemon must answer with CELT-only
 #    Opus packets (TOC 0xD8 = config 27, SWB 20 ms, mono), 120 bytes each (48 kb/s CBR), RTP timestamp +480 per packet

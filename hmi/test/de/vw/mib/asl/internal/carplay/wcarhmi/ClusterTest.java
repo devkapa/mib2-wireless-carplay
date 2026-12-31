@@ -215,7 +215,7 @@ public class ClusterTest {
         String F = "de.vw.mib.bap.mqbab2.telephone.functions.carplay.TelephoneBindingFactoryCarPlay";
         Object mine = Class.forName(F).newInstance();
         String[] own = {"FSGSetup", "FSGOperationState", "MobileServiceSupport", "DialNumber", "HangupCall", "AcceptCall",
-                "MobileBatteryLevel", "MissedCallIndication", "FavoriteList"};
+                "MobileBatteryLevel", "MissedCallIndication", "FavoriteList", "ActiveUser"};
         for (int i = 0; i < own.length; i++) {
             Object st = mine.getClass().getMethod("createNew" + own[i] + "Stage", new Class[0]).invoke(mine, new Object[0]);
             check(st.getClass().getName().indexOf("WcarTelStages$") > 0, own[i] + " is ours in a session");
@@ -264,6 +264,16 @@ public class ClusterTest {
 
     /** the three new cluster functions against the car's own message classes */
     static void stages() throws Exception {
+        // D-133 whose phone it is
+        de.vw.mib.bap.mqbab2.common.api.stages.BAPStage u = (de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) stage("User");
+        de.vw.mib.bap.mqbab2.generated.telephone.serializer.ActiveUser_Status us = (de.vw.mib.bap.mqbab2.generated.telephone.serializer.ActiveUser_Status) u.init(null);
+        check(us.userName.toString().equals("Apple CarPlay") && u.getFunctionId() == us.getFunctionId() && WcarTel.staged(17), "no name yet: the car's own text");
+        WcarTel.named("Test\u2019s iPhone ");
+        WcarTel.named("");
+        us = (de.vw.mib.bap.mqbab2.generated.telephone.serializer.ActiveUser_Status) u.init(null);
+        check(us.userName.toString().equals("Test\u2019s iPhone"), "the phone's name on the cluster");
+        u.uninitialize();
+        check(!WcarTel.staged(17), "the name function ends");
         de.vw.mib.bap.mqbab2.common.api.stages.BAPStage b = (de.vw.mib.bap.mqbab2.common.api.stages.BAPStage) stage("Battery");
         de.vw.mib.bap.mqbab2.generated.telephone.serializer.MobileBatteryLevel_Status bs =
                 (de.vw.mib.bap.mqbab2.generated.telephone.serializer.MobileBatteryLevel_Status) b.init(null);

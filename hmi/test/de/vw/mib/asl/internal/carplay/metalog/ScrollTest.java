@@ -23,34 +23,32 @@ public class ScrollTest {
         check(CarPlayMetaLog.marquee("illicit illicit illi", 15, 9).equals("illicit illicit illi"), "20 narrow letters fit: whole");
         check(!CarPlayMetaLog.fits("WWWWWWWWWWWWWWW", 15), "15 wide letters do not fit");
 
-        // D-125: pages. Each fits one line, stands still, and together they are the text with its words whole
+        // D-133: rolling, one character per step, always narrower than the widest page of D-125 (which stayed on one line)
         String[] rows = {"A Very Long Song Title That Scrolls", "WWW MMM iiiiiiiiiiii llllllll WWWWWWWWWWWW", "Mmmmmmmmmmmmmmmmmmmmmmmm iiiiiiiiiiiiiiiiii",
                 "  Two  spaces and a trailing one ", "Bohemian Rhapsody - Remastered 2011", "\u6771\u4eac\u6771\u4eac\u6771\u4eac\u6771\u4eac\u6771\u4eac\u6771\u4eac"};
-        for (int w = 1; w < 25; w++) {
-            boolean fit = true, still = true, all = true, ends = true;
+        for (int w = 3; w < 25; w++) {
+            boolean fit = true, smooth = true, all = true, rest = true;
             for (int r = 0; r < rows.length; r++) {
                 if (CarPlayMetaLog.fits(rows[r], w)) {
                     continue;
                 }
-                String seen = "", first = CarPlayMetaLog.marquee(rows[r], w, 0);
-                String want = strip(rows[r]);
-                for (int off = 0; off < 7 * 60 && !seen.equals(want); off += 7) {
+                String t = rows[r].trim() + "   ";
+                int cycle = t.length() + 5;
+                StringBuffer first = new StringBuffer();
+                for (int off = 0; off < 2 * cycle; off++) {
                     String x = CarPlayMetaLog.marquee(rows[r], w, off);
-                    fit &= CarPlayMetaLog.fits(x, w) || x.length() == 1;
-                    ends &= x.length() > 0 && x.trim().equals(x);
-                    for (int k = 1; k < 7; k++) {
-                        still &= CarPlayMetaLog.marquee(rows[r], w, off + k).equals(x);
-                    }
-                    seen += strip(x);
+                    fit &= CarPlayMetaLog.fits(x, w - 1) && x.length() > 0;
+                    int o = off % cycle < 5 ? 0 : off % cycle - 5;
+                    smooth &= (t + t).substring(o).startsWith(x);          // exactly one character further per step
+                    rest &= off % cycle > 5 || x.equals(CarPlayMetaLog.marquee(rows[r], w, 0));
+                    if (off >= 5 && off < cycle) first.append(x.charAt(0));
                 }
-                all &= seen.equals(want);
+                all &= first.toString().equals(t);
             }
-            check(fit && still && all && ends, "width " + w + ": pages fit one line, stand still, and hold the whole text");
+            check(fit && smooth && all && rest, "width " + w + ": rolls by one character inside one line, rests at the start, shows it all");
         }
-        String s = "Bohemian Rhapsody - Remastered 2011";
-        check(CarPlayMetaLog.marquee(s, 12, 0).equals("Bohemian") && CarPlayMetaLog.marquee(s, 12, 7).equals("Rhapsody -"), "cut between words");
-        check(CarPlayMetaLog.marquee(s, 12, 7 * 4).equals(CarPlayMetaLog.marquee(s, 12, 0)), "starts again after the last page");
         check(CarPlayMetaLog.marquee("                              ", 5, 3).equals(""), "blanks only");
+        check(CarPlayMetaLog.marquee("A Very Long Song Title", 12, -1).length() > 0, "any offset");
 
         // D-086: CarPlayMetaLog.startCanvasInput's reflective call must be allowed from this package (metalog). Trial 37:
         // CanvasInput was package-private, invoke threw IllegalAccessException and AudioFocus never got the CarPlay

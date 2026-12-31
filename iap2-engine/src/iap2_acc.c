@@ -11,6 +11,7 @@
  * run_accessory (identification, auth, then reactive 5702/4300 answers) over the tunnel as over Bluetooth.
  * The passphrase is only ever written into 5703 / 4301 payloads, never into logs or events. */
 #include "iap2.h"
+extern int snprintf(char *, size_t, const char *, ...);   /* no <stdio.h> in the car build */
 
 enum {
     M_START_IDENT = 0x1D00, M_IDENT = 0x1D01, M_IDENT_OK = 0x1D02, M_IDENT_REJ = 0x1D03,
@@ -610,6 +611,17 @@ static void on_rg_update(iap2_acc *a, const csm_msg *m)
         if (other[0] && strcmp(other, r->app) != 0 && !(csm_find(m->params, m->plen, 1, &c) == 0 && c.len && rg_guiding(c.val[0]))) return;
     }
     a->rg_last_ms = a->now;
+    if (a->rg_logged < 12) {   /* D-133: which fields an app sends (Waze: only its name?); numbers of the small state fields, no texts */
+        const uint8_t *p = m->params, *end = m->params + m->plen;
+        char t[200];
+        int k = snprintf(t, sizeof t, "rg: 5201 fields");
+        a->rg_logged++;
+        while (k < (int)sizeof t - 24 && (p = csm_next(p, end, &c)) != 0) {
+            k += snprintf(t + k, sizeof t - (size_t)k, " %u", (unsigned)c.id);
+            if ((c.id == 1 || c.id == 2 || c.id == 15 || c.id == 18 || c.id == 20) && c.len == 1) k += snprintf(t + k, sizeof t - (size_t)k, "=%u", c.val[0]);
+        }
+        lg(a, t);
+    }
     if (csm_find(m->params, m->plen, 19, &c) == 0) {
         char app[sizeof r->app];
         np_str(app, sizeof app, &c);
